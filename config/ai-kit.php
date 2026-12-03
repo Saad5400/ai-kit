@@ -245,7 +245,9 @@ return [
     | tell a user what a model costs, they never price a turn. Billing reads
     | OpenRouter's reported `usage.cost` and nothing else (DECISIONS.md #26c),
     | so a stale row here can misinform but can never mischarge. Every rate
-    | below was read from the live models API on 2026-09-13.
+    | below was read from the live models API on 2026-09-13, except the rows
+    | DECISIONS.md #31 touched (V4.1 Flash 1017, V4 Flash 0731, V4 Pro 0813,
+    | Muse Ember), re-read on 2026-12-03.
     |
     | RE-READ THEM. `z-ai/glm-5.3-flash` doubled — $0.075/$0.25 to $0.15/$0.50 —
     | inside the few hours between the first draft of this list and its review.
@@ -295,17 +297,20 @@ return [
     | `assistant.default_model_key` reference it, so renaming one is a data
     | migration, not an edit.
     |
-    | CAPABILITY WARNING: the DeepSeek V4 entries are TEXT-ONLY on OpenRouter
-    | — they declare no `vision` capability, which is precisely why the chat
-    | default and the vision default are two different models below. Never
-    | route an image at `chat.model`; route it at `vision.model`, and route a
-    | PDF or an audio file at `documents.model`.
+    | CAPABILITY WARNING: the chat default and the V4 entries are TEXT-ONLY
+    | here — they declare no `vision` capability (V4.1 Flash 1017 takes images
+    | on paper, but its cheap hosts refuse them), which is precisely why the
+    | chat default and the vision default are two different models below.
+    | Never route an image at `chat.model`; route it at `vision.model`, a PDF
+    | at `documents.model`, and an audio file at `documents.audio_model` (or
+    | the `transcription` lane for lecture recordings).
     |
     | DATED IDS: most entries route on an undated alias, but DeepSeek, Qwen and
     | Google publish some builds only under a dated id
-    | (`deepseek-v4-flash-0731`, `qwen3.8-max-0902`). Those are the vendor's own
-    | product ids on OpenRouter — a DIFFERENT model from the undated
-    | `deepseek/deepseek-v4-flash`, which still resolves to the April build —
+    | (`deepseek-v4.1-flash-1017`, `qwen3.8-max-0902`). Those are the vendor's
+    | own product ids on OpenRouter — a DIFFERENT model from the undated
+    | `deepseek/deepseek-v4.1-flash`, which still resolves to the September
+    | build at a higher price —
     | not the `canonical_slug` pin this file warns against elsewhere. Pin them
     | deliberately; the `~vendor/...-latest` auto-redirect aliases are NOT used,
     | because the fleet's default must never change build, quality or price
@@ -325,28 +330,71 @@ return [
         // to own the whole menu — the app's `models` then replace the shipped
         // ones outright instead of merging with them.
         'replace_shipped_models' => false,
-        'cheapest' => 'deepseek/deepseek-v4-flash-0731',
+        'cheapest' => 'deepseek/deepseek-v4.1-flash-1017',
         'smartest' => 'openai/gpt-5.6-terra',
         'models' => [
 
-            'deepseek/deepseek-v4-flash-0731' => [
+            // The fleet's chat AND authoring default (DECISIONS.md #31). The
+            // `deepseek-fast` key MOVED here from the 0731 row below, exactly as
+            // it moved from the undated V4 Flash to 0731 under #28: the key is
+            // "the fast DeepSeek the fleet defaults to", so stored selections and
+            // `assistant.default_model_key` follow the default instead of being
+            // stranded on the build it replaced.
+            //
+            // `provider_max_price` is LOAD-BEARING, not hygiene: 50+ upstreams
+            // serve this id from $0.02/$0.20 to $0.60/$2.40, and unpinned
+            // OpenRouter routed the benchmark to a $0.10/$0.50 host — the saving
+            // vanished. 0.05/0.30 admits the $0.02/$0.20 and $0.045/$0.25 hosts.
+            // The cap rides the WHOLE request, fallbacks included (ModelRouting);
+            // both fallbacks keep hosts under it (0731 at $0.046/$0.27 and
+            // $0.048/$0.14, GLM 5.3 Flash at $0.036-0.042), read 2026-12-03.
+            //
+            // The model takes image input, but its cheap hosts do NOT accept
+            // images, so the kit declares it TEXT-ONLY like every V4 row: an
+            // image still goes to `vision.model`.
+            'deepseek/deepseek-v4.1-flash-1017' => [
                 'key' => 'deepseek-fast',
+                'canonical_slug' => 'deepseek/deepseek-v4.1-flash-20261017',
+                'label' => 'DeepSeek V4.1 Flash 1017',
+                'company' => 'DeepSeek',
+                'variant' => 'fast',
+                'tier' => 'fast',
+                'effort' => 'medium',
+                'input_usd_per_million' => 0.02,
+                'output_usd_per_million' => 0.20,
+                'cache_read_usd_per_million' => 0.001,
+                'context_length' => 1048576,
+                'capabilities' => ['tools', 'reasoning', 'structured_outputs'],
+                'tasks' => ['chat', 'mcq', 'summary'],
+                'tags' => ['recommended', 'cheapest'],
+                'fallbacks' => ['deepseek/deepseek-v4-flash-0731', 'z-ai/glm-5.3-flash'],
+                'provider_max_price' => ['prompt' => 0.05, 'completion' => 0.30],
+                'sort_order' => 10,
+            ],
+
+            // The previous default (#28), kept as a pickable model and as the
+            // new default's first fallback. New key — `deepseek-fast` moved to
+            // 1017 above. Its list price rose from $0.04/$0.08 (2026-09-13) to
+            // $0.13/$0.23 (re-read 2026-12-03); the cap still admits its
+            // cheapest hosts ($0.046-0.07 in, $0.14-0.18 out).
+            'deepseek/deepseek-v4-flash-0731' => [
+                'key' => 'deepseek-fast-0731',
                 'canonical_slug' => 'deepseek/deepseek-v4-flash-20260731',
                 'label' => 'DeepSeek V4 Flash 0731',
                 'company' => 'DeepSeek',
                 'variant' => 'fast',
                 'tier' => 'fast',
                 'effort' => 'medium',
-                'input_usd_per_million' => 0.04,
-                'output_usd_per_million' => 0.08,
-                'cache_read_usd_per_million' => 0.008,
-                'context_length' => 1310720,
+                'input_usd_per_million' => 0.13,
+                'output_usd_per_million' => 0.23,
+                'cache_read_usd_per_million' => 0.125,
+                'context_length' => 1048576,
                 'capabilities' => ['tools', 'reasoning', 'structured_outputs'],
                 'tasks' => ['chat', 'mcq', 'summary'],
-                'tags' => ['recommended', 'cheapest'],
+                'tags' => [],
                 'fallbacks' => ['z-ai/glm-5.3-flash', 'deepseek/deepseek-v4-pro-0813'],
                 'provider_max_price' => ['prompt' => 0.10, 'completion' => 0.20],
-                'sort_order' => 10,
+                'sort_order' => 15,
             ],
 
             'qwen/qwen3.8-flash' => [
@@ -469,10 +517,13 @@ return [
                 'output_usd_per_million' => 2.5,
                 'cache_read_usd_per_million' => 0.03,
                 'context_length' => 1048576,
-                'capabilities' => ['tools', 'vision', 'reasoning', 'structured_outputs'],
-                // Also carries `vision`/`document`: it is the declared FALLBACK of
-                // the vision + documents default below, so it must be a catalog
-                // entry those tasks can resolve.
+                // `audio`/`file` read from the live API 2026-12-03 (it is the
+                // documents lane's audio fallback, so it must declare them).
+                'capabilities' => ['tools', 'vision', 'audio', 'file', 'reasoning', 'structured_outputs'],
+                // Also carries `vision`/`document`: it is the fallback of
+                // `google/gemini-3.1-flash-lite` below and the documents lane's
+                // AUDIO fallback, so it must be a catalog entry those tasks can
+                // resolve.
                 'tasks' => ['chat', 'mcq', 'summary', 'vision', 'document'],
                 'tags' => [],
                 'fallbacks' => ['google/gemini-3.1-flash-lite'],
@@ -488,15 +539,15 @@ return [
                 'variant' => 'pro',
                 'tier' => 'smart',
                 'effort' => 'medium',
-                'input_usd_per_million' => 0.57948,
-                'output_usd_per_million' => 1.73844,
-                'cache_read_usd_per_million' => 0.019316,
+                // Re-read 2026-12-03: was $0.579/$1.738 on 2026-09-13.
+                'input_usd_per_million' => 0.2741,
+                'output_usd_per_million' => 4.4,
+                'cache_read_usd_per_million' => 0.27,
                 'context_length' => 1048576,
                 'capabilities' => ['tools', 'reasoning', 'structured_outputs'],
-                // Also the fleet's `authoring` model (see the Authoring block),
-                // which resolves through config like chat/vision/documents do —
-                // no `authoring` task label, so the one-recommended-per-task
-                // invariant stays about the menus users actually pick from.
+                // The `authoring` default until DECISIONS.md #31 moved that lane
+                // to V4.1 Flash 1017; stays in the menu as a pickable model and
+                // as an app's explicit AI_KIT_AUTHORING_MODEL if it wants depth.
                 'tasks' => ['chat', 'mcq', 'summary'],
                 'tags' => [],
                 'fallbacks' => ['deepseek/deepseek-v4-flash-0731'],
@@ -661,12 +712,49 @@ return [
                 'capabilities' => ['tools', 'vision', 'audio', 'file', 'reasoning', 'structured_outputs'],
                 // NOT offered for `chat`: this is the eyes/ears lane, chosen on
                 // transcription fidelity rather than conversation quality, and
-                // it must not appear in the user-facing picker.
+                // it must not appear in the user-facing picker. Since #31 it is
+                // the vision + documents FALLBACK and the documents lane's AUDIO
+                // model (Muse Ember, the new eyes, is worse at Arabic speech).
                 'tasks' => ['vision', 'document'],
-                'tags' => ['recommended', 'cheapest_vision'],
+                'tags' => [],
                 'fallbacks' => ['google/gemini-3.5-flash-lite'],
                 'provider_max_price' => null,
                 'sort_order' => 200,
+            ],
+
+            // The fleet's eyes since DECISIONS.md #31: the `vision` and
+            // `documents` default (images, scanned/native PDFs). NOT audio — the
+            // documents lane routes audio to `documents.audio_model` (Gemini),
+            // because Muse measured clearly worse at Arabic speech. It does
+            // accept audio input, so `audio` stays a truthful capability.
+            //
+            // No catalog `fallbacks` ON PURPOSE: the price cap rides the whole
+            // request (ModelRouting), and at $0.10/$0.50 it would price out
+            // every Gemini host anyway. The fallback is the lane's caller-side
+            // retry onto `vision.fallback_model` / `documents.fallback_model`
+            // (gemini-3.1-flash-lite), a separate request under Gemini's own
+            // routing. The cap equals the list price: two hosts serve it
+            // (Meta, Google Vertex), both at list, so it only guards against a
+            // future pricier upstream.
+            'meta/muse-ember' => [
+                'key' => 'muse-vision',
+                'canonical_slug' => 'meta/muse-ember-20261109',
+                'label' => 'Muse Ember',
+                'company' => 'Meta',
+                'variant' => 'fast',
+                'tier' => 'fast',
+                'effort' => 'low',
+                'input_usd_per_million' => 0.10,
+                'output_usd_per_million' => 0.50,
+                'cache_read_usd_per_million' => 0.004,
+                'context_length' => 1048576,
+                'capabilities' => ['tools', 'vision', 'audio', 'file', 'reasoning', 'structured_outputs'],
+                // Eyes lane only, like the Gemini row above: never in the chat picker.
+                'tasks' => ['vision', 'document'],
+                'tags' => ['recommended', 'cheapest_vision'],
+                'fallbacks' => [],
+                'provider_max_price' => ['prompt' => 0.10, 'completion' => 0.50],
+                'sort_order' => 190,
             ],
         ],
 
@@ -785,34 +873,36 @@ return [
     | reason a config change could look applied and change nothing, and #26
     | deletes it.
     |
-    | The slug is PINNED by owner ruling: `deepseek/deepseek-v4-flash-0731`
-    | (DECISIONS.md #28). It is the fleet's main chat brain — reasoning + tools
-    | + structured outputs, 1.31M context, and the cheapest capable agentic
-    | model on OpenRouter at $0.04/$0.08 per M.
+    | The slug is PINNED by owner ruling: `deepseek/deepseek-v4.1-flash-1017`
+    | (DECISIONS.md #31, 2026-12-03), DeepSeek's dated Oct-17 V4.1 Flash
+    | snapshot. It is the fleet's main chat brain — reasoning + tools +
+    | structured outputs, 1.05M context — at $0.02/$0.20 per M ($0.001 cached
+    | read), on the catalog entry's `provider_max_price` of 0.05/0.30. That cap
+    | is part of the decision: unpinned, OpenRouter routed the benchmark to a
+    | $0.10/$0.50 host and the saving vanished.
     |
-    | It REPLACES `deepseek/deepseek-v4-flash` (the April "0423" build the
-    | undated alias still resolves to) and it wins on every axis the owner set
-    | for a default swap — same-or-cheaper, same-or-faster, same-or-smarter:
+    | Lineage of this pin:
     |
-    |                          $/M in   $/M out   ctx      measured tok/s
-    |   v4-flash (0423)         0.0476   0.0952   1.05M     49-105   <- was
-    |   v4-flash-0731           0.0400   0.0800   1.31M    147-240   <- now
+    |                          $/M in   $/M out   ctx
+    |   v4-flash (0423)         0.0476   0.0952   1.05M   #26
+    |   v4-flash-0731           0.04     0.08     1.31M   #28 (2026-09-13 rates;
+    |                           0.13     0.23     1.05M        2026-12-03 rates)
+    |   v4.1-flash-1017         0.02     0.20     1.05M   #31  <- now
     |
-    | Measured 2026-09-13 over three representative turns (an Arabic tool-call
-    | request, an Arabic multi-step calculation, a strict-JSON summary), twice
-    | each: 0731 answered in the same or less wall-clock every time at 2-4x the
-    | token rate, with correct answers throughout and cleaner structure. It is
-    | DeepSeek's re-post-trained V4 Flash revision, explicitly tuned for
-    | "coding, reasoning, and agent workflows" — which is what this assistant
-    | is. Ruling #20's objection (no usable "low" effort, "high" crawls) was
-    | re-measured on 2026-08-24 and no longer holds.
+    | The 0731 build's list rate tripled on input after #28 measured it. #31
+    | benchmarked real prod cases (2026-12-03, owner-approved); the same model
+    | also took the `authoring` lane — see there. Fallbacks: 0731, then GLM
+    | 5.3 Flash; both keep hosts under the cap. Ruling #20's objection (no
+    | usable "low" effort, "high" crawls) was re-measured on 2026-08-24 and no
+    | longer holds.
     |
     | `reasoning_effort` is 'medium' — the owner's "mid reasoning" call. It
     | is shared because thinking quality is what makes the assistant usable
     | for real students, not a per-app taste. Effort barely moves latency on
     | this model, so there is no speed argument for dropping to 'low'.
     |
-    | This model is TEXT-ONLY. Anything with an image goes to `vision.model`.
+    | This model is TEXT-ONLY in the kit (its cheap hosts refuse images).
+    | Anything with an image goes to `vision.model`.
     |
     | `max_steps` is the recommended step budget for a chat agent — read it
     | through `Saad\AiKit\Agents\StepBudget::default()` from the agent's
@@ -842,7 +932,7 @@ return [
     */
 
     'chat' => [
-        'model' => env('AI_KIT_CHAT_MODEL', 'deepseek/deepseek-v4-flash-0731'),
+        'model' => env('AI_KIT_CHAT_MODEL', 'deepseek/deepseek-v4.1-flash-1017'),
         'reasoning_effort' => env('AI_KIT_CHAT_REASONING_EFFORT', 'medium'),
         'max_steps' => (int) env('AI_KIT_CHAT_MAX_STEPS', 12),
         'reasoning_on_tool_steps' => true,
@@ -864,18 +954,29 @@ return [
     | chat on purpose: the chat default is text-only, and vision work is
     | bursty, cheap-per-call and quality-sensitive in Arabic.
     |
-    | Pinned to `google/gemini-3.1-flash-lite` (DECISIONS.md #28a), which is
+    | Pinned to `meta/muse-ember` (DECISIONS.md #31, 2026-12-03), which is
     | ALSO the `documents` model below — one pair of eyes for the whole fleet.
-    | This supersedes the 2026-08-24 cost ruling that put
-    | `google/gemini-2.5-flash-lite` here: that choice was made on price alone
-    | and the accuracy it bought is not good enough for Arabic course material.
+    | It supersedes #28's `google/gemini-3.1-flash-lite`, which becomes the
+    | fallback for both lanes.
     |
-    | Measured 2026-09-13 on a degraded Arabic lecture scan (rotated, blurred,
-    | noisy; Arabic-Indic numerals, mixed AR/EN math, a deadline and a grade
-    | the downstream summary must not get wrong), three reps each — character
-    | similarity against ground truth / load-bearing facts recovered / latency:
+    | Measured 2026-12-03 on real prod inputs — 5 student photos and 5 Arabic
+    | PDF pages, each clean AND synthetically degraded (rotated, blurred,
+    | noisy, JPEG q45), two reps — Arabic-word agreement against ground truth:
     |
-    |   gemini-3.1-flash-lite   98.0 98.3 98.1 %   10/10 every rep   2.3-3.2 s  <- now
+    |   meta/muse-ember          0.94-0.99   $0.10/$0.50   <- now
+    |   gemini-3.1-flash-lite    0.89-0.99   $0.25/$1.50   <- was, now fallback
+    |
+    | Muse is ~25-35% cheaper per image (it spends more tokens than its rate
+    | suggests, so not the full 60%). On native PDF input it also read text
+    | INSIDE images — logos, a book cover — that Gemini skipped. Its one loss
+    | is EARS: Arabic speech transcription was clearly worse, so it is not the
+    | audio model (see Documents).
+    |
+    | The #28 measurement that put Gemini here (2026-09-13, one degraded Arabic
+    | lecture scan, three reps — character similarity / facts recovered /
+    | latency) still explains the rest of the field:
+    |
+    |   gemini-3.1-flash-lite   98.0 98.3 98.1 %   10/10 every rep   2.3-3.2 s  <- #28
     |   gemini-2.5-flash        92.1 93.7 94.6 %    9-10/10          3.9-4.4 s
     |   qwen3.8-flash           93.8 87.8 90.1 %   10/10             4.8-8.3 s
     |   gemini-2.5-flash-lite   83.0 83.0 83.2 %    9/10             3.2-4.5 s  <- was
@@ -883,22 +984,16 @@ return [
     |   gemini-3.8-flash        70.1 %  (ran away to the token cap)  19.3 s
     |   glm-5.3-flash            0.0 %  (looped to the token cap)    29.1 s
     |
-    | The winner is the most accurate AND the fastest AND cheaper than the
-    | `google/gemini-2.5-flash` two apps were pinning privately. It costs 2.5x
-    | the retired 2.5-flash-lite rate, which is the one place this release
-    | spends more: a vision pass is a handful of pages, and 83% on a scan is
-    | not a saving — it is a wrong grade in a student's summary.
-    |
-    | `fallback_model` is the sturdier `google/gemini-3.5-flash-lite`, retried
-    | when the primary errors or returns unusable output twice in a row. It
-    | scores as well as the primary at its best and materially worse at its
-    | worst, which is exactly the right shape for a second attempt.
+    | `fallback_model` is `google/gemini-3.1-flash-lite` — the previous pin,
+    | retried when the primary errors or returns unusable output twice in a
+    | row. A caller-side retry, not a catalog `fallbacks` chain: Muse's price
+    | cap rides its whole request and would price every Gemini host out.
     |
     */
 
     'vision' => [
-        'model' => env('AI_KIT_VISION_MODEL', 'google/gemini-3.1-flash-lite'),
-        'fallback_model' => env('AI_KIT_VISION_FALLBACK_MODEL', 'google/gemini-3.5-flash-lite'),
+        'model' => env('AI_KIT_VISION_MODEL', 'meta/muse-ember'),
+        'fallback_model' => env('AI_KIT_VISION_FALLBACK_MODEL', 'google/gemini-3.1-flash-lite'),
     ],
 
     /*
@@ -908,29 +1003,36 @@ return [
     |
     | The fleet's lane for work the provider reads FROM A FILE rather than from
     | text we extracted first: a scanned PDF read natively (no per-page OCR
-    | fee), a lecture recording transcribed to captions, a long document
-    | summarized or translated whole. It is a THIRD decision beside chat and
-    | vision because it has a hard capability floor the other two do not —
-    | the model must accept `file` and `audio` input, which on OpenRouter today
-    | means the Gemini family and little else.
+    | fee), a voice note heard, a long document summarized or translated
+    | whole. It is a THIRD decision beside chat and vision because it has a
+    | hard capability floor the other two do not — the model must accept
+    | `file` input (and the audio pair, `audio`).
     |
-    | Same pair as `vision` and for the same measured reason: this is the ears
-    | and eyes lane, and the pair was already catodemy's (`ai.model` /
-    | `ai.fallback_model`) before this ruling — the release moves that choice
-    | into the kit instead of leaving three apps to pin their own. s-grade's
-    | private `google/gemini-2.5-flash` document pin resolves here now, which
-    | makes its scanned-PDF path cheaper AND more accurate.
+    | `model` / `fallback_model` are the same pair as `vision`, for the same
+    | measured reason (DECISIONS.md #31): `meta/muse-ember`, falling back to
+    | `google/gemini-3.1-flash-lite`. On native PDF input Muse also read the
+    | text inside embedded images that Gemini skipped.
     |
-    | `fallback_model` is what a caller retries onto when the primary errors OR
+    | AUDIO is split off into `audio_model` / `audio_fallback_model`, because
+    | the eyes and the ears stopped being one model: Muse measured clearly
+    | worse at Arabic speech, so audio stays on the pair #28 chose
+    | (`google/gemini-3.1-flash-lite`, then `google/gemini-3.5-flash-lite`).
+    | Read them through `Catalog::documentsAudioModel()` /
+    | `documentsAudioFallbackModel()` for anything the provider must HEAR — a
+    | voice note, an audio attachment. Lecture transcripts have their own
+    | lane (`transcription`, #30). Never send audio at `documents.model`.
+    |
+    | A fallback is what a caller retries onto when the primary errors OR
     | returns unusable output twice in a row — so a transient miss costs a
-    | retry, not the job. On AUDIO the fallback is the cheaper of the two, so an
-    | ASR retry never costs more than the attempt it replaces.
+    | retry, not the job.
     |
     */
 
     'documents' => [
-        'model' => env('AI_KIT_DOCUMENTS_MODEL', 'google/gemini-3.1-flash-lite'),
-        'fallback_model' => env('AI_KIT_DOCUMENTS_FALLBACK_MODEL', 'google/gemini-3.5-flash-lite'),
+        'model' => env('AI_KIT_DOCUMENTS_MODEL', 'meta/muse-ember'),
+        'fallback_model' => env('AI_KIT_DOCUMENTS_FALLBACK_MODEL', 'google/gemini-3.1-flash-lite'),
+        'audio_model' => env('AI_KIT_DOCUMENTS_AUDIO_MODEL', 'google/gemini-3.1-flash-lite'),
+        'audio_fallback_model' => env('AI_KIT_DOCUMENTS_AUDIO_FALLBACK_MODEL', 'google/gemini-3.5-flash-lite'),
     ],
 
     /*
@@ -986,21 +1088,23 @@ return [
     | The heavyweight lane for admin-triggered, review-gated drafting: writing
     | a page from a source document, proposing revisions, drafting a course
     | report's prose from real grade data. Rare, high-value, never on a
-    | student's latency budget — so it buys reasoning depth the chat default
-    | does not need to.
+    | student's latency budget.
     |
-    | Pinned to `deepseek/deepseek-v4-pro-0813`, the GA build of DeepSeek V4
-    | Pro. It supersedes `deepseek/deepseek-v4-pro` (the April build the
-    | undated alias resolves to) on price alone: $0.579/$1.738 against
-    | $1.60/$3.20 per M for an older revision — the same family, newer, at
-    | roughly a third of the rate. uqucc had already found this and pinned it
-    | privately; s-grade was drafting narratives on `google/gemini-2.5-flash`.
-    | Both resolve here now.
+    | Pinned to `deepseek/deepseek-v4.1-flash-1017` (DECISIONS.md #31,
+    | 2026-12-03) — the same model as the chat default, but still its own
+    | lane so the two can diverge again without touching callers. It
+    | supersedes #28's `deepseek/deepseek-v4-pro-0813` on measured output, not
+    | on the assumption that a "pro" model drafts better: on 3/3 real uqucc
+    | daily-quiz prompts it produced correct, well-formed questions at ~$0.001
+    | per draft against ~$0.048 with V4 Pro 0813 (~50x). GLM 5.3 Flash was
+    | also clean; MiniMax M3.1 Flash and Qwen3.8 Flash leaked garbage tokens.
+    | V4 Pro 0813 stays in the catalog as a pickable model, and an app that
+    | wants the depth back sets AI_KIT_AUTHORING_MODEL to it.
     |
     */
 
     'authoring' => [
-        'model' => env('AI_KIT_AUTHORING_MODEL', 'deepseek/deepseek-v4-pro-0813'),
+        'model' => env('AI_KIT_AUTHORING_MODEL', 'deepseek/deepseek-v4.1-flash-1017'),
     ],
 
     /*

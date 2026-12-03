@@ -3,7 +3,38 @@
 Releases are git tags on `main`. Earlier history is recorded per milestone in
 [`docs/PLAN.md`](docs/PLAN.md); this file starts at 0.11.0 and is the log from here on.
 
-## 0.15.2 — unreleased (branch `fix/transcription-kit-0.15.2`, tag after review)
+## 0.16.0 — 2026-12-03
+
+Model refresh (DECISIONS.md #31, ruled 2026-12-03 on a benchmark of real prod cases).
+Transcription and embeddings are unchanged.
+
+- **`chat`** and **`authoring`** default to `deepseek/deepseek-v4.1-flash-1017` (was
+  `deepseek-v4-flash-0731` / `deepseek-v4-pro-0813`). New catalog entry: $0.02/$0.20 per M,
+  `provider_max_price` **0.05/0.30** (unpinned, OpenRouter served it from a $0.10/$0.50
+  host), fallbacks `deepseek-v4-flash-0731` → `z-ai/glm-5.3-flash`, text-only in the kit
+  (its cheap hosts refuse images), tags `recommended` + `cheapest`. `catalog.cheapest`
+  follows it. Authoring: 3/3 real daily-quiz drafts correct at ~$0.001 vs ~$0.048 on V4 Pro.
+- **`vision`** and **`documents`** default to `meta/muse-ember` (new entry: $0.10/$0.50, text
+  / image / video / file / audio input, cap = list price, `recommended` + `cheapest_vision`
+  for `vision`/`document`), with `google/gemini-3.1-flash-lite` as the fallback of both
+  (was `gemini-3.5-flash-lite`). Arabic-word agreement 0.94–0.99 vs 0.89–0.99, ~25–35%
+  cheaper per image.
+- **Documents audio stays on Gemini**: new `documents.audio_model` /
+  `documents.audio_fallback_model` (`gemini-3.1-flash-lite` → `gemini-3.5-flash-lite`, the
+  old documents pair) and `Catalog::documentsAudioModel()` /
+  `documentsAudioFallbackModel()`. Muse Ember is clearly worse at Arabic speech; audio must
+  not be sent at `documents.model` any more.
+- **App-facing keys**: `deepseek-fast` moves to the 1017 entry; the 0731 entry is now
+  `deepseek-fast-0731`; Muse Ember is `muse-vision`. No shipped entry was removed.
+- Prices re-read 2026-12-03 for the touched rows: V4 Flash 0731 is now $0.13/$0.23
+  (sort order 15, after the new default), V4 Pro 0813 $0.2741/$4.40.
+  `gemini-3.5-flash-lite` declares its `audio` + `file` input.
+- Drift guard accepts laravel/ai 1.2.3's `Models/Conversation.php` (attribute →
+  `$incrementing` property, same behaviour) beside 1.2.2's.
+
+Upgrading: see the README, "Upgrading to v0.16.0".
+
+## 0.15.2 — 2026-10-15
 
 Transcription hardening from catodemy's second QA pass (2026-10-15).
 

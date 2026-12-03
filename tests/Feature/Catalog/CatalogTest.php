@@ -141,7 +141,7 @@ it('serves the fleet default chat model, and lets an app override it', function 
     // a fresh app gets.
     $catalog = new Catalog(app(CatalogSource::class));
 
-    expect($catalog->chatModel())->toBe('deepseek/deepseek-v4-flash-0731');
+    expect($catalog->chatModel())->toBe('deepseek/deepseek-v4.1-flash-1017');
 
     config()->set('ai-kit.chat.model', 'google/gemini-3.1-flash-lite');
 
@@ -158,13 +158,55 @@ it('serves the fleet default chat model, and lets an app override it', function 
 it('ships the ruled shared chat, vision, documents and authoring defaults', function () {
     $catalog = app(Catalog::class);
 
-    expect($catalog->chatModel())->toBe('deepseek/deepseek-v4-flash-0731')
+    expect($catalog->chatModel())->toBe('deepseek/deepseek-v4.1-flash-1017')
         ->and($catalog->chatReasoningEffort())->toBe('medium')
-        ->and($catalog->visionModel())->toBe('google/gemini-3.1-flash-lite')
-        ->and($catalog->visionFallbackModel())->toBe('google/gemini-3.5-flash-lite')
-        ->and($catalog->documentsModel())->toBe('google/gemini-3.1-flash-lite')
-        ->and($catalog->documentsFallbackModel())->toBe('google/gemini-3.5-flash-lite')
-        ->and($catalog->authoringModel())->toBe('deepseek/deepseek-v4-pro-0813');
+        ->and($catalog->visionModel())->toBe('meta/muse-ember')
+        ->and($catalog->visionFallbackModel())->toBe('google/gemini-3.1-flash-lite')
+        ->and($catalog->documentsModel())->toBe('meta/muse-ember')
+        ->and($catalog->documentsFallbackModel())->toBe('google/gemini-3.1-flash-lite')
+        ->and($catalog->documentsAudioModel())->toBe('google/gemini-3.1-flash-lite')
+        ->and($catalog->documentsAudioFallbackModel())->toBe('google/gemini-3.5-flash-lite')
+        ->and($catalog->authoringModel())->toBe('deepseek/deepseek-v4.1-flash-1017');
+});
+
+/*
+ * DECISIONS.md #31: the chat default's saving exists only under its price
+ * cap — unpinned, OpenRouter routed it to a $0.10/$0.50 host. The cap must
+ * ship on the entry, and every fallback in its chain must be a model the
+ * gateway can still send (the cap rides the whole request).
+ */
+it('ships the chat default under its ruled provider price cap', function () {
+    $catalog = app(Catalog::class);
+    $chat = $catalog->find($catalog->chatModel());
+
+    expect($chat->providerMaxPrice)->toBe(['prompt' => 0.05, 'completion' => 0.30])
+        ->and($chat->fallbacks)->toBe(['deepseek/deepseek-v4-flash-0731', 'z-ai/glm-5.3-flash'])
+        ->and($chat->extra['key'])->toBe('deepseek-fast')
+        ->and(config('ai-kit.catalog.cheapest'))->toBe($catalog->chatModel());
+});
+
+/*
+ * DECISIONS.md #31: the eyes moved to Muse Ember, the ears did not — Muse is
+ * clearly worse at Arabic speech. Audio read from a file has its own pair on
+ * the documents lane, and neither may be the documents (eyes) default.
+ */
+it('keeps documents audio off the documents eyes model', function () {
+    $catalog = app(Catalog::class);
+
+    foreach ([$catalog->documentsAudioModel(), $catalog->documentsAudioFallbackModel()] as $id) {
+        expect($id)->not->toBe($catalog->documentsModel())
+            ->and($catalog->find($id)?->capabilities)->toContain('audio');
+    }
+
+    foreach ([$catalog->documentsModel(), $catalog->documentsFallbackModel()] as $id) {
+        expect($catalog->find($id)?->capabilities)->toContain('file')
+            ->and($catalog->find($id)?->capabilities)->toContain('vision');
+    }
+
+    $muse = $catalog->find('meta/muse-ember');
+
+    expect($muse->providerMaxPrice)->toBe(['prompt' => 0.10, 'completion' => 0.50])
+        ->and($muse->tasks)->not->toContain('chat');
 });
 
 /*
@@ -203,6 +245,8 @@ it('resolves every shared lane to a declared catalog entry', function () {
         'vision fallback' => $catalog->visionFallbackModel(),
         'documents' => $catalog->documentsModel(),
         'documents fallback' => $catalog->documentsFallbackModel(),
+        'documents audio' => $catalog->documentsAudioModel(),
+        'documents audio fallback' => $catalog->documentsAudioFallbackModel(),
         'transcription' => $catalog->transcriptionModel(),
         'transcription fallback' => $catalog->transcriptionFallbackModel(),
         'authoring' => $catalog->authoringModel(),
@@ -298,8 +342,9 @@ it('recommends exactly one shipped model per declared task', function () {
             ->toBe(1, "task '{$task}' must have exactly one recommended model");
     }
 
-    expect($catalog->recommendedFor('chat')->id)->toBe('deepseek/deepseek-v4-flash-0731')
-        ->and($catalog->recommendedFor('vision')->id)->toBe('google/gemini-3.1-flash-lite');
+    expect($catalog->recommendedFor('chat')->id)->toBe('deepseek/deepseek-v4.1-flash-1017')
+        ->and($catalog->recommendedFor('vision')->id)->toBe('meta/muse-ember')
+        ->and($catalog->recommendedFor('document')->id)->toBe('meta/muse-ember');
 });
 
 it('declares a fallback chain that resolves inside the shipped catalog', function () {
@@ -339,7 +384,7 @@ it('preserves app-facing catalog keys the kit does not model itself', function (
 });
 
 it('carries company and variant through the shipped catalog', function () {
-    $chat = app(Catalog::class)->find('deepseek/deepseek-v4-flash-0731');
+    $chat = app(Catalog::class)->find('deepseek/deepseek-v4.1-flash-1017');
 
     expect($chat->extra['company'])->toBe('DeepSeek')
         ->and($chat->extra['variant'])->toBe('fast');
