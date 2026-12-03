@@ -81,7 +81,13 @@ it('vendor gateway sources are unchanged since the fork was rebased', function (
         'Gateway/Concerns/HandlesFailoverErrors.php' => '8dbe9e7371310a4c99e3c39c71400ed547adfe1ba88df94c21dd6ad7fdb10164',
         'Providers/Concerns/GeneratesText.php' => 'fa5c2f0a57a05ab904cb165936dcf0887fbde4be14ece0f80808e5dba3677fc1',
         'Providers/Concerns/StreamsText.php' => '0278107e076268c99162c1c12fa2896cc1957550f559790c3d4f9b7aee4a803e',
-        'Models/Conversation.php' => '0e51a0f5a3a8b8cfba83fd72dfb3dc30040071f124713420c96730706e0107ff',
+        // Two accepted builds: 1.2.3 swapped the #[WithoutIncrementing]
+        // attribute for `public $incrementing = false` — same behaviour, and
+        // CI's prefer-lowest leg still resolves 1.2.2 under `~1.2.2`.
+        'Models/Conversation.php' => [
+            '0e51a0f5a3a8b8cfba83fd72dfb3dc30040071f124713420c96730706e0107ff', // 1.2.2
+            '2eea28bcf94549a5a74d9f0eff6dd7749be038d12cc6e77695251eb8506e286e', // 1.2.3
+        ],
         // M3 addition — EncryptedConversationStore extends this: it rides the
         // messageAttributes() / decoded() / userMessageFrom() seams and
         // reproduces resumePausedRow(), forgetReplayBlocks(),
@@ -130,7 +136,7 @@ it('vendor gateway sources are unchanged since the fork was rebased', function (
             continue;
         }
 
-        if (hash_file('sha256', $path) !== $expected) {
+        if (! in_array(hash_file('sha256', $path), (array) $expected, true)) {
             $drifted[] = "{$file} changed";
         }
     }

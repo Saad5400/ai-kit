@@ -228,7 +228,10 @@ recommendation at decision time.
     their next kit bump — the inventory builder and the tool's tenancy stay
     app glue by design.
 
-28. **One model menu for the fleet, refreshed and named — RULED 2026-09-13 (Saad)**,
+28. **One model menu for the fleet, refreshed and named — RULED 2026-09-13 (Saad)**
+    *(model pins in (b) SUPERSEDED by #31 on 2026-12-03: chat + authoring are now
+    `deepseek/deepseek-v4.1-flash-1017`, vision + documents `meta/muse-ember`; the lanes,
+    the bar and the display rules stand)*,
     superseding #26's model pins (its machinery — shared catalog, provider-only cost,
     `key` as stable identity — stands unchanged). Trigger: three apps had drifted to
     three different answers for the same question. "Read this image" was
@@ -349,6 +352,44 @@ recommendation at decision time.
     (e) The mechanics are the kit's (0.15.1): `Transcription\WordTimingClient` (the clock,
     usage rows in `ai_usage_events`) and `Transcription\TranscriptAligner` (the join). An
     app keeps its words prompt and glue.
+31. **Model refresh: V4.1 Flash 1017 for words, Muse Ember for eyes — RULED 2026-12-03
+    (Saad, approving a benchmark on real prod cases)**, superseding #28b's pins for the
+    chat, authoring, vision and documents lanes. Transcription (#30) and embeddings (#29)
+    are untouched. Shipped in kit v0.16.0.
+    (a) **Chat** → **`deepseek/deepseek-v4.1-flash-1017`** (DeepSeek's dated Oct-17 V4.1
+    Flash snapshot; $0.02/$0.20 per M, $0.001 cached read) at the unchanged `medium`
+    effort. The 0731 pin's list rate had risen to $0.13/$0.23 since #28 measured it. The
+    catalog entry **must** carry `provider_max_price` 0.05/0.30: unpinned, OpenRouter
+    routed the benchmark to a $0.10/$0.50 host and the saving vanished. Fallbacks:
+    `deepseek-v4-flash-0731`, then `z-ai/glm-5.3-flash` — both keep hosts under that cap,
+    which rides the whole request. The model takes images on paper, but its cheap hosts
+    refuse them, so the kit declares it text-only and images still go to `vision`. The
+    app-facing `key` **`deepseek-fast` moves to 1017** (as it moved from the undated V4
+    Flash to 0731 under #28): stored selections and `assistant.default_model_key` follow
+    the default; the 0731 row stays in the menu under the new key `deepseek-fast-0731`.
+    (b) **Authoring** → the same `deepseek/deepseek-v4.1-flash-1017`. On 3/3 real uqucc
+    daily-quiz prompts it wrote correct, well-formed questions at ~$0.001 per draft against
+    ~$0.048 on `deepseek-v4-pro-0813` (~50x). `glm-5.3-flash` was also clean;
+    `minimax-m3.1-flash` and `qwen3.8-flash` leaked garbage tokens. V4 Pro 0813 stays in
+    the catalog, pickable, and is an app's explicit `AI_KIT_AUTHORING_MODEL` if it wants
+    the depth back. Authoring stays its own lane so the two can diverge again.
+    (c) **Vision + documents** → **`meta/muse-ember`** ($0.10/$0.50; text, image, video,
+    file and audio input; price cap = list price), with **`google/gemini-3.1-flash-lite`**
+    (the #28 pin) as the fallback of both lanes. Measured on 5 real student photos + 5
+    real Arabic PDF pages, clean and synthetically degraded (rotated / blurred / noisy /
+    JPEG q45), two reps: Arabic-word agreement 0.94–0.99 for Muse against 0.89–0.99 for
+    Gemini, ~25–35% cheaper per image; on native PDF input Muse also read text inside
+    images (logos, a book cover) that Gemini skipped. The fallback is a caller-side retry
+    (`*.fallback_model`), not a catalog `fallbacks` chain, because Muse's cap would price
+    every Gemini host out of the same request.
+    (d) **Audio does not move.** Muse was clearly worse at Arabic speech transcription, so
+    the documents lane splits its ears from its eyes: **`documents.audio_model` /
+    `audio_fallback_model`** (`Catalog::documentsAudioModel()` /
+    `documentsAudioFallbackModel()`) keep the #28 pair, `gemini-3.1-flash-lite` then
+    `gemini-3.5-flash-lite`. Anything the provider must hear goes there (or to the
+    `transcription` lane for lecture recordings); audio is never sent at
+    `documents.model`. At ruling time no kit path and no consuming app routed audio
+    through `documents.model` (catodemy's transcriber reads the transcription lane).
 
 ## Deviation ledger
 

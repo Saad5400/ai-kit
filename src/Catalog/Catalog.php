@@ -59,7 +59,7 @@ class Catalog
      */
     public function chatModel(): string
     {
-        return (string) config('ai-kit.chat.model', 'deepseek/deepseek-v4-flash-0731');
+        return (string) config('ai-kit.chat.model', 'deepseek/deepseek-v4.1-flash-1017');
     }
 
     /**
@@ -82,40 +82,57 @@ class Catalog
      */
     public function visionModel(): string
     {
-        return (string) config('ai-kit.vision.model', 'google/gemini-3.1-flash-lite');
+        return (string) config('ai-kit.vision.model', 'meta/muse-ember');
     }
 
     /**
-     * The sturdier model a vision caller retries onto when {@see visionModel()}
-     * errors, or returns unusable output twice in a row (DECISIONS.md #28a).
+     * The model a vision caller retries onto when {@see visionModel()} errors,
+     * or returns unusable output twice in a row (DECISIONS.md #28a, #31).
      */
     public function visionFallbackModel(): string
     {
-        return (string) config('ai-kit.vision.fallback_model', 'google/gemini-3.5-flash-lite');
+        return (string) config('ai-kit.vision.fallback_model', 'google/gemini-3.1-flash-lite');
     }
 
     /**
      * The fleet's default model for work read straight FROM A FILE — a scanned
-     * PDF parsed natively, a lecture recording transcribed, a long document
-     * summarized or translated whole (DECISIONS.md #28a).
+     * PDF parsed natively, a long document summarized or translated whole
+     * (DECISIONS.md #28a, #31). It must accept `file` input.
      *
-     * A third decision beside {@see chatModel()} and {@see visionModel()}
-     * because it carries a hard capability floor the others do not: the model
-     * must accept `file` AND `audio` input.
+     * NOT for audio: since #31 the eyes and the ears are different models
+     * (the documents default is weak at Arabic speech). Anything the provider
+     * must HEAR goes to {@see documentsAudioModel()}; lecture transcripts to
+     * {@see transcriptionModel()}.
      */
     public function documentsModel(): string
     {
-        return (string) config('ai-kit.documents.model', 'google/gemini-3.1-flash-lite');
+        return (string) config('ai-kit.documents.model', 'meta/muse-ember');
     }
 
     /**
-     * The sturdier model a documents caller retries onto — see
-     * {@see documentsModel()}. Cheaper than the primary on AUDIO, so an ASR
-     * retry never costs more than the attempt it replaces.
+     * The model a documents caller retries onto — see {@see documentsModel()}.
      */
     public function documentsFallbackModel(): string
     {
-        return (string) config('ai-kit.documents.fallback_model', 'google/gemini-3.5-flash-lite');
+        return (string) config('ai-kit.documents.fallback_model', 'google/gemini-3.1-flash-lite');
+    }
+
+    /**
+     * The documents lane's model for AUDIO read from a file — a voice note, an
+     * audio attachment (DECISIONS.md #31). Split from {@see documentsModel()}
+     * because the measured best eyes are not the best ears for Arabic speech.
+     * Must accept `audio` input. Lecture transcripts use the `transcription`
+     * lane instead (#30).
+     */
+    public function documentsAudioModel(): string
+    {
+        return (string) config('ai-kit.documents.audio_model', 'google/gemini-3.1-flash-lite');
+    }
+
+    /** The model an audio caller retries onto — see {@see documentsAudioModel()}. */
+    public function documentsAudioFallbackModel(): string
+    {
+        return (string) config('ai-kit.documents.audio_fallback_model', 'google/gemini-3.5-flash-lite');
     }
 
     /**
@@ -154,14 +171,15 @@ class Catalog
     }
 
     /**
-     * The heavyweight model for admin-triggered, review-gated drafting — page
-     * copy from a source document, proposed revisions, a course report's prose
-     * (DECISIONS.md #28a). Rare and never on a student's latency budget, so it
-     * buys reasoning depth the chat default does not need.
+     * The model for admin-triggered, review-gated drafting — page copy from a
+     * source document, proposed revisions, a course report's prose, a daily
+     * quiz (DECISIONS.md #28a). Since #31 the same slug as {@see chatModel()},
+     * chosen on measured drafts; still a lane of its own so the two can
+     * diverge without touching callers.
      */
     public function authoringModel(): string
     {
-        return (string) config('ai-kit.authoring.model', 'deepseek/deepseek-v4-pro-0813');
+        return (string) config('ai-kit.authoring.model', 'deepseek/deepseek-v4.1-flash-1017');
     }
 
     /**

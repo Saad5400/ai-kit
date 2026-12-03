@@ -27,13 +27,16 @@ Toggled per app via `config/ai-kit.php` → `modules.*`:
 
 ## Shared model lanes
 
-The kit carries the fleet's **model decisions** ([`docs/DECISIONS.md`](docs/DECISIONS.md) #28) — apps inherit them and no app names a slug of its own:
+The kit carries the fleet's **model decisions** ([`docs/DECISIONS.md`](docs/DECISIONS.md) #28, pins refreshed by #31) — apps inherit them and no app names a slug of its own:
 
 ```php
-'chat'      => ['model' => env('AI_KIT_CHAT_MODEL', 'deepseek/deepseek-v4-flash-0731')],
-'vision'    => ['model' => 'google/gemini-3.1-flash-lite', 'fallback_model' => 'google/gemini-3.5-flash-lite'],
-'documents' => ['model' => 'google/gemini-3.1-flash-lite', 'fallback_model' => 'google/gemini-3.5-flash-lite'],
-'authoring' => ['model' => 'deepseek/deepseek-v4-pro-0813'],
+'chat'      => ['model' => env('AI_KIT_CHAT_MODEL', 'deepseek/deepseek-v4.1-flash-1017')],
+'vision'    => ['model' => 'meta/muse-ember', 'fallback_model' => 'google/gemini-3.1-flash-lite'],
+'documents' => ['model' => 'meta/muse-ember', 'fallback_model' => 'google/gemini-3.1-flash-lite',
+                'audio_model' => 'google/gemini-3.1-flash-lite', 'audio_fallback_model' => 'google/gemini-3.5-flash-lite'],
+'authoring' => ['model' => 'deepseek/deepseek-v4.1-flash-1017'],
+// Lecture recordings (DECISIONS.md #30): words + a separate word-timestamp clock.
+'transcription' => ['model' => 'google/gemini-3.8-flash', 'timing_model' => 'elevenlabs/scribe-v2'],
 
 // Retrieval (DECISIONS.md #29) — served by the `rag` module's contracts.
 'embeddings' => ['model' => 'openai/text-embedding-3-small', 'dimensions' => 1536],
@@ -44,8 +47,9 @@ The kit carries the fleet's **model decisions** ([`docs/DECISIONS.md`](docs/DECI
 |---|---|---|
 | `chat` | `Catalog::chatModel()` + `chatReasoningEffort()` | Every assistant turn. The floor of the app's chain — a user's catalog pick still wins. |
 | `vision` | `Catalog::visionModel()` / `visionFallbackModel()` | The eyes-only pass: an image → text or structured JSON. |
-| `documents` | `Catalog::documentsModel()` / `documentsFallbackModel()` | Anything the provider reads FROM A FILE: native scanned-PDF reads, ASR, whole-document summary/translation. Hard capability floor — must accept `file` and `audio`. |
-| `authoring` | `Catalog::authoringModel()` | Admin-triggered, review-gated drafting. Rare, never on a student's latency budget. |
+| `documents` | `Catalog::documentsModel()` / `documentsFallbackModel()`; audio through `documentsAudioModel()` / `documentsAudioFallbackModel()` | Anything the provider reads FROM A FILE: native scanned-PDF reads, whole-document summary/translation (must accept `file`). Audio — a voice note, an audio attachment — goes to the `audio_*` pair, never to `documents.model`: the eyes default (Muse Ember) is weak at Arabic speech (#31). |
+| `authoring` | `Catalog::authoringModel()` | Admin-triggered, review-gated drafting. Rare, never on a student's latency budget. Same slug as `chat` since #31, still its own lane. |
+| `transcription` | `Catalog::transcriptionModel()` / `transcriptionTimingModel()` (+ fallbacks) | Lecture recordings: free-text words from an audio LLM, aligned onto a speech-to-text model's word times. #30. |
 | `embeddings` | `Catalog::embeddingsModel()` / `embeddingsDimensions()`; vectors through `Rag\Embeddings\Embedder` | Corpus and query embeddings. `dimensions` is index DDL in the app (`vector(N)`): changing model or size is a re-embed. #29. |
 | `rerank` | `Catalog::rerankModel()`; scores through `Rag\Rerank\Reranker` | Re-scoring a search's top candidates. OFF until the app's eval shows a gain (`rerank.enabled`); capped per search (`max_usd_per_search`). #29. |
 
@@ -96,7 +100,7 @@ Embedding geometry is enforced: a vector that is not exactly `dimensions` long t
 
 `catalog.models` is the user-facing registry, ordered **cheapest first** (`sort_order` agrees with price, and a test says so). Two display rules are contract, not styling:
 
-- **A model is shown by its `label`** — the provider's real name ("DeepSeek V4 Flash 0731", "Claude Sonnet 5"). Never an invented "{company} · {variant}" composition: `company` is the brand mark beside the name and `variant`/`tier` are grouping metadata, not names.
+- **A model is shown by its `label`** — the provider's real name ("DeepSeek V4.1 Flash 1017", "Claude Sonnet 5"). Never an invented "{company} · {variant}" composition: `company` is the brand mark beside the name and `variant`/`tier` are grouping metadata, not names.
 - **Cost is shown as a multiple of the default** — ×1, ×3, ×26 — never raw $/Mtok. The baseline is the default model, which is also the cheapest and carries both tags, so "×1" and "what you get if you choose nothing" are the same row.
 
 Entries carry app-facing fields the kit never interprets (`key`, `company`, `variant`, `tier`, `effort`, `cache_read_usd_per_million`), preserved into `ModelDefinition::$extra`. `key` is stable identity: stored user selections reference it, so renaming one is a data migration.
@@ -490,6 +494,15 @@ It ships **source TypeScript with no build step**, so the consuming app's bundle
 optimizeDeps: { exclude: ['@saad5400/ai-kit'] },
 ssr: { noExternal: ['@saad5400/ai-kit'] },   // Inertia SSR builds
 ```
+
+## Upgrading to v0.16.0 (model refresh)
+
+DECISIONS.md #31 moves four lane defaults; an app that inherits them (empty app keys, no `AI_KIT_*_MODEL` env) changes model on the bump with no code:
+
+- `chat` + `authoring` → `deepseek/deepseek-v4.1-flash-1017`, capped at `provider_max_price` 0.05/0.30; `vision` + `documents` → `meta/muse-ember`, falling back to `google/gemini-3.1-flash-lite`. `catalog.cheapest` → 1017.
+- **Audio**: if the app sends audio to `documents.model` (or an app key that inherits it), switch that path to `Catalog::documentsAudioModel()` / `documentsAudioFallbackModel()`, or it lands on Muse Ember.
+- **App-facing `key`s**: `deepseek-fast` now names the 1017 row; the 0731 row is `deepseek-fast-0731`; Muse Ember is `muse-vision`. The `recommended` tag for `vision`/`document` moved from `gemini-vision` to `muse-vision`. An app that syncs `ai_models` by `key` updates the `deepseek-fast` row in place, so selections and `assistant.default_model_key` follow the default; run its sync after the bump. `--prune` disables nothing new (no shipped entry was removed).
+- An app that declared its own `deepseek/deepseek-v4.1-flash-1017` entry should delete it: catalog config deep-merges by slug, so its fields (looser price cap, its own `key`) would override the kit's.
 
 ## Upgrading to laravel/ai 1.0 (conversation store)
 
