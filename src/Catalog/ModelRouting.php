@@ -59,4 +59,15 @@ class ModelRouting
 
         return $fields;
     }
+
+    /**
+     * The model's declared fallbacks, in order — empty for a model the
+     * catalog does not know or one that declares none.
+     *
+     * @return list<string>
+     */
+    public function fallbacksFor(string $modelId): array
+    {
+        return array_values($this->catalog->find($modelId)?->fallbacks ?? []);
+    }
 }

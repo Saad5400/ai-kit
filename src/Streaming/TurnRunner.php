@@ -222,6 +222,12 @@ class TurnRunner
 
             $provider = $stream();
 
+            // The fold sees the cancellation wrapper; name the response that
+            // stores the turn so a `replace` reaches the stored row.
+            if ($provider instanceof StreamableAgentResponse) {
+                $mapper->rememberedBy($provider);
+            }
+
             $mapper->runBuffered(
                 $this->untilCancelled($provider, $buffer, $turnId, $cancelled),
                 $sink,

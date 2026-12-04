@@ -24,6 +24,19 @@ class TurnUsageRecorded
     public const FAILED = 'failed';
 
     /**
+     * `context.outcome` of a completed turn whose reply carried no text
+     * (0.17.0). The row's `status` stays `ok`: apps bill and filter on it.
+     */
+    public const EMPTY = 'empty';
+
+    /**
+     * `context.outcome` of a completed turn that ran out of steps — the
+     * model still called tools on the loop's last step, or the wrap-up
+     * rescued an exhausted turn (0.17.0). `status` stays `ok`.
+     */
+    public const MAX_STEPS = 'max_steps';
+
+    /**
      * @param  self::STOPPED|self::FAILED|null  $interruption  null for a completed or paused turn
      */
     public function __construct(

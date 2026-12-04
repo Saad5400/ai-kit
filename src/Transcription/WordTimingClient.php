@@ -2,8 +2,6 @@
 
 namespace Saad\AiKit\Transcription;
 
-use Illuminate\Support\Facades\Context;
-use Illuminate\Support\Str;
 use Saad\AiKit\Catalog\Catalog;
 use Saad\AiKit\Rag\Support\OpenRouterEndpoint;
 use Saad\AiKit\Usage\UsageEvent;
@@ -137,26 +135,17 @@ class WordTimingClient
     /** One `ai_usage_events` row per answered call — never allowed to fail the call. */
     private function recordUsage(WordTimings $timings, string $provider, int $durationMs, mixed $audioSeconds, string $status): void
     {
-        if (config('ai-kit.modules.usage', true) !== true) {
-            return;
-        }
-
-        rescue(fn () => UsageEvent::create([
-            'invocation_id' => (string) Str::uuid(),
-            'agent' => self::class,
-            'feature' => Context::get((string) config('ai-kit.usage.feature_context_key', 'ai-kit.feature')),
-            'provider' => $provider,
-            'model' => $timings->model,
-            'streamed' => false,
-            'cost_usd' => $timings->costUsd,
-            'cost_source' => $timings->costUsd !== null ? 'provider' : null,
-            'duration_ms' => $durationMs,
-            'status' => $status,
-            'context' => array_filter([
+        UsageEvent::record(
+            source: self::class,
+            provider: $provider,
+            model: $timings->model,
+            costUsd: $timings->costUsd,
+            status: $status,
+            durationMs: $durationMs,
+            context: array_filter([
                 'audio_seconds' => is_numeric($audioSeconds) ? (float) $audioSeconds : null,
                 'words' => count($timings->words),
             ], fn ($v) => $v !== null),
-            'created_at' => now(),
-        ]), report: false);
+        );
     }
 }

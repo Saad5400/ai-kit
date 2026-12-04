@@ -6,14 +6,21 @@ use Closure;
 use Generator;
 use Illuminate\Container\Container;
 use IteratorAggregate;
+use Laravel\Ai\Contracts\ConversationStore;
 use Laravel\Ai\Exceptions\StreamErrorException;
+use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Streaming\Events\Error;
 use Laravel\Ai\Streaming\Events\ReasoningDelta;
 use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\StreamEvent;
+use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
+use Laravel\Ai\Streaming\Events\ToolApprovalRequest;
 use Laravel\Ai\Streaming\Events\ToolCall;
 use Laravel\Ai\Streaming\Events\ToolResult;
+use Saad\AiKit\Conversations\EncryptedConversationStore;
+use Saad\AiKit\Conversations\ReplyText;
+use Saad\AiKit\Streaming\Events\StepRetried;
 use Throwable;
 
 /**
@@ -125,6 +132,28 @@ use Throwable;
  *   emissions entirely (an app whose UI has nowhere to put them).
  * - {@see beforeDone}: runs after the stream drains and the text pipeline
  *   flushes, before `done` — where post-stream events like `citations` go.
+ * - {@see rewriteReply}: rewrite the finished reply as a whole.
+ *
+ * REPLACE CONTRACT (0.17.0): after the text pipeline flushes and before any
+ * `beforeDone` frame, a completed turn MAY emit ONE non-terminal
+ * `replace {text}` — "the reply is this text, not what streamed". It is
+ * sent when a {@see rewriteReply()} callback changed the reply, or when the
+ * gateway retried the turn's final step ({@see StepRetried}: the
+ * superseded text already streamed). Then:
+ *  - `done` carries the same text as `reply` (unless the app's own payload
+ *    set that key), so a client that ignores `replace` — every client
+ *    before 0.17 ignores unknown events — still has the final text;
+ *  - the stored assistant `content` is the replaced text (the mapper
+ *    writes it through {@see EncryptedConversationStore::rewriteReply()}
+ *    when it can see the remembering response — the folded stream itself,
+ *    or the one named with {@see rememberedBy()}); `steps` are untouched;
+ *  - {@see StreamResult::answer()} returns it.
+ * A rewriter's text runs through COPIES of the text transformers (push +
+ * flush), so a guard on the text channel (a link guard, an echo guard)
+ * applies to it exactly as to streamed text; the retried step's text
+ * streamed through the live pipeline already. A transformer that keeps
+ * per-reply state can implement {@see RestartsOnRetry} to start over when
+ * a step is retried.
  */
 class StreamEventMapper
 {
@@ -150,6 +179,11 @@ class StreamEventMapper
 
     /** @var list<Closure> */
     protected array $beforeDone = [];
+
+    /** @var list<Closure(string, StreamResult): ?string> */
+    protected array $rewriters = [];
+
+    protected ?StreamableAgentResponse $remembered = null;
 
     protected Closure $doneUsing;
 
@@ -269,6 +303,34 @@ class StreamEventMapper
     }
 
     /**
+     * Rewrite the finished reply as a whole — `fn (string $reply,
+     * StreamResult $result): ?string`, null or the same text to leave it.
+     * Runs on a completed turn after the text pipeline flushed, before
+     * `beforeDone`; callbacks chain in registration order. A changed reply
+     * goes out as `replace {text}` and is persisted (see the REPLACE
+     * CONTRACT above).
+     */
+    public function rewriteReply(callable $rewrite): static
+    {
+        $this->rewriters[] = Closure::fromCallable($rewrite);
+
+        return $this;
+    }
+
+    /**
+     * Name the vendor response that remembers this turn when the folded
+     * stream WRAPS it (a cancellation generator, a fold of the app's own) —
+     * so a `replace` is persisted to the right row. Applies to the next
+     * fold only. A StreamableAgentResponse folded directly needs no call.
+     */
+    public function rememberedBy(StreamableAgentResponse $response): static
+    {
+        $this->remembered = $response;
+
+        return $this;
+    }
+
+    /**
      * Assemble the terminal `done` payload from the collected result.
      */
     public function doneUsing(callable $payload): static
@@ -354,6 +416,9 @@ class StreamEventMapper
     {
         $result = $into ?? new StreamResult;
 
+        $remembered = $this->remembered ?? ($stream instanceof StreamableAgentResponse ? $stream : null);
+        $this->remembered = null;
+
         $sink = $coalesce
             ? new CoalescingSink(Closure::fromCallable($emit), $this->coalesceWindowMs, $this->coalesceMaxChars)
             : null;
@@ -367,6 +432,10 @@ class StreamEventMapper
             $this->fold($stream, $sink ?? $emit, $result);
 
             $completed = ! $result->failed;
+
+            if ($completed) {
+                $this->persistReply($remembered, $result);
+            }
         } finally {
             $sink?->flush();
 
@@ -460,6 +529,23 @@ class StreamEventMapper
                             'successful' => $event->successful,
                         ]);
                     }
+                } elseif ($event instanceof StepRetried) {
+                    // The step starts over: release what the pipeline held
+                    // of the superseded text, then let stateful stages
+                    // forget it.
+                    $this->emitText($this->flushText(), $emit, $result);
+
+                    // (released AFTER collect() started the step over: it is
+                    // still the superseded text, not the retry's)
+                    if ($result->stepTexts !== []) {
+                        $result->stepTexts[array_key_last($result->stepTexts)] = '';
+                    }
+
+                    foreach ($this->transformers as $transformer) {
+                        if ($transformer instanceof RestartsOnRetry) {
+                            $transformer->restart();
+                        }
+                    }
                 } elseif ($event instanceof Error) {
                     $result->failed = true;
                     $result->error = $event;
@@ -494,11 +580,123 @@ class StreamEventMapper
 
         $this->emitText($this->flushText(), $emit, $result);
 
+        $this->settleReply($emit, $result);
+
         foreach ($this->beforeDone as $callback) {
             $callback($result, $emit);
         }
 
-        $emit('done', ($this->doneUsing)($result));
+        $payload = ($this->doneUsing)($result);
+
+        if ($result->reply !== null && ! array_key_exists('reply', $payload)) {
+            $payload['reply'] = $result->reply;
+        }
+
+        $emit('done', $payload);
+    }
+
+    /**
+     * Run the rewriters and, when the reply is not what streamed, emit the
+     * one `replace {text}` and record it on the result.
+     */
+    protected function settleReply(callable $emit, StreamResult $result): void
+    {
+        // A paused turn ends on an approval card: what streamed is the
+        // lead-in to it. A `replace` here would land AFTER the card and
+        // rewrite text the user reads as the card's preface.
+        if ($result->paused) {
+            return;
+        }
+
+        $streamed = $result->answer();
+        $reply = $streamed;
+
+        foreach ($this->rewriters as $rewrite) {
+            $rewritten = $rewrite($reply, $result);
+
+            if (is_string($rewritten)) {
+                $reply = $rewritten;
+            }
+        }
+
+        if ($reply !== $streamed) {
+            $reply = $this->transformedWhole($reply);
+        } elseif (! ($result->finalStepRetried && ReplyText::finalStepOnly())) {
+            return;
+        }
+
+        // Never replace a reply with nothing: an empty `replace` would wipe
+        // the bubble and the stored message.
+        if (trim($reply) === '') {
+            return;
+        }
+
+        $result->reply = $reply;
+
+        $emit('replace', ['text' => $reply]);
+    }
+
+    /**
+     * Run a whole text through copies of the text pipeline — the live
+     * stages are not disturbed.
+     */
+    protected function transformedWhole(string $text): string
+    {
+        $stages = array_map(fn (TextTransformer $stage): TextTransformer => clone $stage, $this->transformers);
+
+        foreach ($stages as $stage) {
+            if ($stage instanceof RestartsOnRetry) {
+                $stage->restart();
+            }
+        }
+
+        $out = '';
+        $count = count($stages);
+
+        // push the whole text, then flush each stage through the ones after it
+        foreach ($stages as $stage) {
+            $text = $text === '' ? '' : $stage->push($text);
+        }
+
+        $out .= $text;
+
+        for ($i = 0; $i < $count; $i++) {
+            $tail = $stages[$i]->flush();
+
+            for ($j = $i + 1; $j < $count && $tail !== ''; $j++) {
+                $tail = $stages[$j]->push($tail);
+            }
+
+            $out .= $tail;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Write a replaced reply to the stored assistant row, when the fold can
+     * see the response that stored it and the store is the kit's.
+     */
+    protected function persistReply(?StreamableAgentResponse $remembered, StreamResult $result): void
+    {
+        $result->assistantMessageId ??= $remembered?->assistantMessageId;
+
+        if ($result->reply === null || $result->assistantMessageId === null) {
+            return;
+        }
+
+        $container = Container::getInstance();
+        $store = $container->bound(ConversationStore::class) ? $container->make(ConversationStore::class) : null;
+
+        if (! $store instanceof EncryptedConversationStore) {
+            return;
+        }
+
+        try {
+            $store->rewriteReply($result->assistantMessageId, $result->reply);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**
@@ -614,6 +812,19 @@ class StreamEventMapper
             $result->toolResults[] = $event->toolResult;
         } elseif ($event instanceof StreamEnd) {
             $result->usage = $result->usage?->add($event->usage) ?? $event->usage;
+        } elseif ($event instanceof StreamStart) {
+            // A new model round trip: the reply is the LAST step's text.
+            $result->stepTexts[] = '';
+            $result->finalStepRetried = false;
+        } elseif ($event instanceof StepRetried) {
+            // The gateway re-requests this step and the retry replaces it.
+            if ($result->stepTexts !== []) {
+                $result->stepTexts[array_key_last($result->stepTexts)] = '';
+            }
+
+            $result->finalStepRetried = true;
+        } elseif ($event instanceof ToolApprovalRequest) {
+            $result->paused = true;
         }
     }
 
@@ -635,6 +846,12 @@ class StreamEventMapper
         }
 
         $result->text .= $text;
+
+        if ($result->stepTexts === []) {
+            $result->stepTexts[] = '';
+        }
+
+        $result->stepTexts[array_key_last($result->stepTexts)] .= $text;
 
         $emit('delta', ['text' => $text]);
     }

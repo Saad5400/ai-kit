@@ -10,7 +10,7 @@ use Laravel\Ai\Approvals\PendingApproval;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Streaming\Events\ToolApprovalRequest;
 use Laravel\Ai\Tools\Request;
-use Laravel\Ai\Tools\ToolNameResolver;
+use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Approvals\Contracts\Classified;
 use Saad\AiKit\Streaming\StreamEventMapper;
 
@@ -564,14 +564,12 @@ class ApprovalCards
         return $capability !== null && $capability->effect !== Effect::Destructive;
     }
 
+    /**
+     * Exact name, else the one tool it folds onto ({@see ToolName::find()}) —
+     * a call paused under a tool's old PascalCase name still renders.
+     */
     protected function findTool(string $name): ?Tool
     {
-        foreach ($this->tools as $tool) {
-            if (ToolNameResolver::resolve($tool) === $name) {
-                return $tool;
-            }
-        }
-
-        return null;
+        return ToolName::find($name, $this->tools);
     }
 }

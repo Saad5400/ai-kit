@@ -391,6 +391,176 @@ recommendation at decision time.
     `documents.model`. At ruling time no kit path and no consuming app routed audio
     through `documents.model` (catodemy's transcriber reads the transcription lane).
 
+32. **Client-side failover hop — PROPOSED 2026-12-04 by the ai-kit engineer, for the
+    program manager's ruling** (catodemy AI audit 2026-12 §6). MEASURED (audit, prod
+    logs): Oct 11–15, 24 catodemy turns failed "Application rate limited by AI provider"
+    on `deepseek-v4-flash-0731`. DERIVED (catalog, offline — `ShippedChainPricingTest`):
+    the catalog `fallbacks` ride OpenRouter's `models` chain under the PRIMARY's
+    `provider.max_price`, and every fallback of 0731 lists above its 0.10/0.20 cap
+    (GLM 5.3 Flash 0.15/0.50, V4 Pro 0.27/4.40), so the chain only serves while a host
+    under the cap is up. Ruling proposed: a step refused for capacity (429, overloaded,
+    connection failure, an open circuit breaker) hops to the next catalog fallback
+    ITSELF, under that model's own routing, after `backoff_ms` (500), at most
+    `max_hops` (2) — `ai-kit.gateway.failover.client_side`, default ON. A hop past a
+    model whose breaker is open makes no request, so the next hop does not back off.
+    Insufficient credits never hop. Right for every consumer: it only acts on a request that already
+    failed, and only toward models the catalog already names as acceptable substitutes;
+    a model without fallbacks behaves exactly as before.
+
+33. **Tool names are snake_case, with a transition alias — APPROVED by the program
+    manager 2026-12-04**. The fleet's prompts name tools in snake_case
+    (`read_attachment`); laravel/ai and the kit's ClassifiedTool / AskUser called them by
+    the PascalCase basename, and the model called names that did not exist. Now:
+    `ToolName::canonical()` is the rule; ClassifiedTool and AskUser use it
+    (`ai-kit.tools.canonical_names`, default true); `CanonicalToolName` gives any tool the
+    same; **a `name()` the app declares always wins**. The step loop resolves a call by
+    its exact name first, then by the ONE offered tool whose name folds to the same key
+    (`ReadAttachment` ↔ `read_attachment` ↔ `readAttachment`) — so a call paused under
+    the old name resumes, and a model echoing an old prompt still lands. The fold is
+    independent of `chat.tool_errors` (QA M4), and a folded call is rewritten to the
+    resolved tool's name before it runs, so frames, results and stored `tool_calls`
+    carry ONE spelling. Two tools on one key are ambiguous: logged with every colliding
+    name, treated as unknown. The ledger's action type stays the class basename (or the
+    app's declared `name()`) via `ClassifiedTool::ledgerActionType()` — named so it never
+    clashes with an app subclass's own `actionType()` (QA H1).
+    **WIRE CHANGE for apps that do not opt in**: an app on ClassifiedTool / AskUser
+    without its own `name()` now sends `delete_widget` / `ask_user` where it sent
+    `DeleteWidget` / `AskUser` — in the provider request, the `tool {name}` frame, the
+    approval card's `tool`, and stored `tool_calls`. A client or test that matched on
+    the PascalCase name must match either (or set `canonical_names` false). Stored
+    history keeps the old names and still resolves through the fold.
+
+34. **The reply is the last step's text — PROPOSED 2026-12-04, for the program manager's
+    ruling** (audit §2.2, the narration leak). `ReplyText` is the one rule: the text of
+    the turn's LAST model step is the reply; earlier steps' text (said before a tool
+    call — «خليني أدور…», "Let me check…") stays in `steps` and on the wire, never in the
+    delivered reply. Stored `content`, `StreamResult::answer()` and `ReplyText::of()` all
+    follow it; `StreamResult::$text`, the vendor's `$response->text` and every `steps`
+    entry (content AND tool calls) are unchanged — with ONE exception, #36: a step the
+    reply check re-requested is stored as its retry, because `steps` replay to the model
+    as its own history and a stored promise would teach it the pattern being removed.
+    The superseded promise is kept as evidence in the `reply_retried` flag (the check's
+    name, on the usage row) and the `ai-kit: a reply check sent the step back once` log
+    line (its closing sentence). A last step with no text falls back to
+    the whole text (today's behaviour). Default ON (`ai-kit.chat.reply.final_step_only`)
+    because it is right for every consumer: no app wants narration in a stored reply,
+    a Telegram message or a `done` text, and the kit's own `groupSegments()` already
+    files that text as process in the live view. What changes for an app that does not
+    opt in: its stored assistant `content` for multi-step turns loses the pre-tool
+    narration. Off restores the old content exactly.
+
+35. **Tool failures are tool results — PROPOSED 2026-12-04, for the program manager's
+    ruling** (audit §2.2). An unknown tool name or a throwing handler used to fail the
+    whole turn; now the model gets a failed tool result ("Tool 'x' does not exist.
+    Available tools: …" / "The tool 'x' failed (QueryException). Do not call it again
+    with the same arguments…") and the loop goes on, bounded by the step budget like any
+    step. Exception MESSAGES reach the model only for `tool_errors.expose` classes
+    (argument-shaped: InvalidArgument, Domain, UnexpectedValue); anything else is named
+    by class only — SQL and bindings never reach a model. Control-flow exceptions
+    (stop, kill switch, budget, concurrency) always propagate. Flags `unknown_tool` /
+    `tool_error` on the usage row. Default ON (`ai-kit.chat.tool_errors.enabled`)
+    because a failed turn is never the better outcome for a user — the model can
+    apologise, pick the right tool or answer without it — and the failure stays visible
+    to operators in the log and the usage row. The same policy covers a tool that throws
+    while an approval RESUMES (laravel/ai's resolveApprovalResults put the raw message
+    in the tool result and swallowed control flow — QA H4).
+
+36. **Reply checks: one retry per turn — PROPOSED 2026-12-04, for the program manager's
+    ruling** (audit §2.5; S Grade confirmed the «سأفعل…» pattern). `ReplyCheck` is the
+    kit's one seam for "this reply must not end the turn as written": checks run on a
+    step that would end the turn; the first nudge re-requests that step ONCE with the
+    nudge as a transient (never persisted) user message, and the retry REPLACES the
+    step. One retry per agent invocation, shared across all checks; registrations are
+    per turn (`ReplyChecks::register()` after `beginTurn`); an agent replaces the default
+    list with `ConfiguresReplyChecks::replyChecks()` (`[]` = off for that agent). The
+    retry is buffered: it is yielded at once after `StepRetried` only when it succeeded
+    with text; a retry that fails (429, stream error, throw) or comes back blank is
+    dropped, the original answer stands, and `reply_retry_dropped` names why (QA M3,
+    H3). A retry that only calls tools keeps the streamed text as the lead-in of the
+    action it announced (no `StepRetried`), so a turn that then pauses on an approval
+    stores what the user read. The shipped default check, `AnnouncedActionCheck`, fires when the FINAL step's
+    closing sentence announces an imminent action while tools were offered — earlier
+    tool calls in the turn do not excuse it (QA M1: read the file, then «سأبدأ ترجمة
+    الملف.»). Not promises (QA M2): deferrals, questions, negations («لن أ…», "can't"),
+    invitations («اكتب…», «تفضل…», "feel free"), hand-offs to staff («للأستاذ», «المدرس
+    يرد…», "pass it to your teacher"), offers («سأنتظر», «سأساعدك»); a negation counts
+    only in the promise's own clause; «إن شاء الله» / «بعد قليل» are neutral; `…الآن`,
+    «جاري…» and «سيتم…» count only with an action verb / noun / immediacy word; a colon
+    and a question mark end a sentence. Default ON (`chat.reply_checks.enabled`)
+    because the cost of a false positive is one cheap extra request and a re-worded
+    answer, while a false negative is a paying user told "starting now" with nothing
+    running. Flag `reply_retried` = the check's name.
+
+37. **The `replace` wire frame — PROPOSED 2026-12-04, for the program manager's ruling**.
+    New NON-terminal event `replace {text}`, at most once, after the last `delta` and
+    before `beforeDone` frames and `done`: the reply is this text, not what streamed.
+    Sent when an app's `StreamEventMapper::rewriteReply()` changed the reply, or when
+    the final step was retried (#36 — its superseded text already streamed). Never sent
+    empty, and never for a turn that paused on an approval card (its text is the card's
+    lead-in; the resumed turn settles its own reply). `done`
+    then carries `reply` (unless the app's payload set it), and the stored `content`
+    is the replaced text (`steps` untouched). The rewritten text runs through copies of
+    the app's text transformers. Safe for old clients: every client ignores unknown
+    events, and both `done.reply` and the stored message carry the final text.
+
+38. **Replaying prior user turns — PROPOSED 2026-12-04, for the program manager's
+    ruling**. Default unchanged: history replays exactly what was stored. An agent that
+    uses `ReplaysUserWords` (instead of laravel/ai's RemembersConversations) and returns
+    false from `replayUserEnvelopes()` — or sets `conversations.replay_user_envelopes`
+    false for all such agents — replays each prior user turn as its words PLUS the
+    blocks its envelope marked to keep (`UserPromptEnvelope::wrap(..., keep: [...])`,
+    attachment extractions), so a later «أكمل» never loses a file's contents.
+    Envelopes that mark nothing (pre-0.17, legacy headers) replay whole: the kit cannot
+    tell their evidence from their context.
+
+39. **Trace retention 90 days — APPROVED by the owner 2026-12-04 (relayed by the program
+    manager), at UQUCC's request; SUPERSEDES the 7–30 day window of owner decision #7**.
+    `conversations.trace_retention_days` default 14 → 90. Why: the 2026-12 audit found
+    `tool_calls` on 8 of ~1,700 catodemy assistant rows — DERIVED (code, not a prod
+    query): catodemy pins 14 days (`AI_KIT_TRACE_RETENTION_DAYS`) and
+    `ai-kit:prune-conversations` runs daily, so every row older than two weeks is
+    content-only and last month's failures cannot be audited. Storage cost: traces are
+    the encrypted `steps`/`attachments`/`meta` of assistant rows — ESTIMATE, not measured: a
+    few KB per tool-using turn (retrieved passages dominate), so ~6x the 14-day
+    footprint; for catodemy's volume that is tens of MB, not GB. Apps that pin their
+    own value (catodemy does) keep it until they change it.
+
+40. **Metering: outcomes, non-agent rows, titles — PROPOSED 2026-12-04, for the program
+    manager's ruling**. (a) A completed turn's usage row keeps `status` `ok` and adds
+    `context.outcome`: `max_steps` (the model still called tools on the loop's last
+    step, or the wrap-up rescued an exhausted turn) or `empty` (the turn ran steps and
+    has no reply text) — catodemy recorded its ~90 empty replies as plain `ok`. Not a new
+    status (QA H2): apps bill and filter on `status` (S Grade waives the charge for any
+    status outside its list), so a status change would have changed billing. A rejected
+    approval is not `empty`. (b) `UsageEvent::record()` is the public seam
+    for a non-agent call (embeddings, engines, transcription); it never fires
+    `TurnUsageRecorded`. (c) laravel/ai's conversation-title call no longer folds into
+    the first turn's spend: it runs on `conversations.title_model`, else the provider's
+    configured cheapest model, else the chat lane (never the vendor's hard-coded
+    `anthropic/claude-haiku-4.5`), writes its own `conversation_title` row, and titles
+    from the user's words — the vendor sends `Str::limit($prompt, 500)`, which for a kit
+    envelope is mostly context (`UserPromptEnvelope::titleText()`; the kit store cleans
+    the vendor's fallback titles the same way). Known limit: the words are recovered
+    from the LAST `wrap()` in the job / request (scoped, cleared between jobs); a caller
+    that wraps twice before the agent stores the conversation gets the second wrap's
+    words, or the raw truncated text. Same-user only; catodemy wraps once per turn.
+
+41. **Reply language from the user's own words — PROPOSED 2026-12-04 from S Grade's
+    measured misses (~12 Arabic teachers answered in English; catodemy has the same
+    symptom), for the program manager's ruling**. `ReplyLanguage::detect()` ignores
+    what the user pasted or quoted (fenced/inline code, URLs, `>` lines, quoted spans, a
+    value after a line ending in ':', a pasted multiple-choice question's Latin text)
+    and decides by the sentence FRAME, not the script: function words and request words
+    per language count, every other word (a course or record name — catodemy's are
+    Arabic — or a technical term) is neutral. "Explain chapter 3 of البرمجة 1" is
+    English, «اشرح loop» Arabic; a line framed in Arabic beside one framed in English is
+    Arabic (an Arabic ask around a pasted question); a tie, or Latin text with no
+    English frame (Arabizi), is null and the account locale decides — never a confident
+    guess. Known limit: the frame lists are finite; an English line the user pasted
+    BESIDE an Arabic ask they wrote reads as a paste even when it was their own words. `ReplyLanguage::forTurn($prompt,
+    $accountLocale)` reduces a kit envelope to the words first and falls back to the
+    account locale when the words decide nothing (attachment-only, mixed, a keystroke).
+
 ## Deviation ledger
 
 | Shipped (v0.3.x / PR #127–#128) | Owner ruling 2026-08-17 | Resolution |

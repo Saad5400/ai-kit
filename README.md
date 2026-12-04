@@ -117,7 +117,8 @@ One turn is one SSE stream of `event: NAME\ndata: {json}\n\n` frames, written by
 | `approval` | `{kind, id, tool, title, destructive, undoable, editable, arguments, fields, preview, reason}` | A paused turn's card, every trust-bearing field server-derived. `id` is the tool call's id, so a paused call's `running` chip folds into its card. `fields` is the form schema (see below); the flat `arguments` map is deprecated but still sent. |
 | `question` | `{kind, id, question, options?}` | An `AskUser` pause — answered, not approved. `options` carries 2–4 suggested answers when the model proposed any. |
 | `citations` | `{items}` | Post-stream, from a `beforeDone` hook. |
-| `done` | app-assembled | **Terminal.** |
+| `replace` | `{text}` | **0.17.0, non-terminal, at most once**, after the last `delta` and before `beforeDone` frames: the reply is THIS text, not what streamed (an app `rewriteReply()` changed it, or the final step was retried). Replace the turn's final text — the text after its last tool / card / thinking. Old clients ignore it safely: `done.reply` and the stored message carry the same text. |
+| `done` | app-assembled | **Terminal.** Carries `reply` (the final text) whenever a `replace` was sent, unless the app's payload set that key. |
 | `error` | `{message, code?}` | **Terminal** — no `done` ever follows it. `code` is the kit's machine-readable reason (`stream_error`, `provider_unavailable`, `rate_limited`, `killed`, `stale`, `internal_error` — `Streaming\ErrorCode`, AG-UI's RUN_ERROR `code` role). Optional: a code-less frame is still valid, and a client treats an unknown code as a generic failure. |
 
 A turn ends with exactly one terminal event. Buffered frames are led by an `id:` line carrying the sequence number to resume from. Pre-flight failures are plain JSON at 503/429/422/402, discriminated client-side by `Content-Type`.
@@ -232,6 +233,25 @@ public function maxSteps(): int
 **Counted, not guessed.** Every rescue stamps `TurnContext::flag()` — `wrap_up: blank_final|step_exhaustion`, `markup_leak`, `markup_salvaged`, `markup_retried` — and `RecordTurnUsage` writes them into the usage row's `context` JSON (a clean turn writes none), with a `warning` log line per leak and an `info` line per wrap-up. `ai-kit.chat.reasoning_on_tool_steps` (default true, today's behaviour) is a benchmark seam that drops the `reasoning` request field on steps following tool results, for measuring the DeepSeek card's "reasoning off for agentic turns" advice without touching the fleet's effort (ruling #26a).
 
 **Narration is process, client-side.** `groupSegments()` now files text that is followed by a tool call anywhere later in the turn into the process disclosure — «لنبحث أولاً» was a step in the work, and as a reply bubble it made a silent turn read as the whole answer. Only text after the last tool call is the reply; cards still split groups; `ProcessGroup.items` may hold `TextSegment` (both components render it as a quiet narration line); the wire is unchanged and `groupSegments(segments, { narration: 'text' })` restores the old rendering.
+
+## Reply hygiene (0.17.0)
+
+Fixes from the 2026-12 catodemy audit, for every consumer ([`docs/DECISIONS.md`](docs/DECISIONS.md) #32–#41).
+
+- **The reply is the last step's text** (`Conversations\ReplyText`, `chat.reply.final_step_only`, default on). Text a model wrote before its tool calls («خليني أدور…») stays in `steps` (content and tool calls) and on the wire, never in the delivered reply: stored `content`, `StreamResult::answer()`, `ReplyText::of($response)`. `StreamResult::$text`, `$response->text` and `steps` are unchanged.
+- **Tool failures are tool results** (`Gateway\ToolCallGuardLoop`, `chat.tool_errors`). An unknown tool or a throwing handler answers the model with a failed result and the loop goes on, bounded by the step budget; exception messages reach the model only for `tool_errors.expose` classes. Flags `unknown_tool` / `tool_error`.
+- **Tool names are snake_case** (`Agents\ToolName`, `CanonicalToolName`, `tools.canonical_names`): ClassifiedTool / AskUser now send `delete_widget` / `ask_user`; a `name()` the app declares always wins; a call in another case (or paused under the old name) resolves to the ONE offered tool that folds to the same key.
+- **Reply checks** (`Replies\ReplyChecks`, `chat.reply_checks`). A step that would end the turn passes the checks; the first nudge re-requests it ONCE (transient nudge, the retry replaces the step; one retry per invocation, shared). The retry is buffered: it reaches the wire at once after `StepRetried`, or — if it fails or comes back blank — not at all, and the original answer stands (`reply_retry_dropped`). Shipped check: `AnnouncedActionCheck` (a final step that closes on «سأبدأ الترجمة الآن» while tools were offered; negations, invitations and hand-offs to staff are not promises). An agent picks its own checks with `Replies\ConfiguresReplyChecks::replyChecks()` (`[]` = none). Register extra ones per turn, after `beginTurn`:
+
+  ```php
+  ReplyChecks::register(fn (string $reply, TurnSoFar $turn): ?string => str_contains($reply, 'TODO') ? 'Finish the answer.' : null);
+  ```
+
+- **Rewrite the finished reply**: `$mapper->rewriteReply(fn (string $reply, StreamResult $r): ?string => ...)` emits `replace`, sets `done.reply`, and persists the new `content` (through `EncryptedConversationStore::rewriteReply()`; call `$mapper->rememberedBy($response)` when the folded stream wraps the vendor response — `TurnRunner` does). The rewritten text runs through copies of your text transformers; a stateful transformer implements `Streaming\RestartsOnRetry` to start over on a retried step.
+- **Client-side failover** (`gateway.failover.client_side`): a step refused for capacity hops to the catalog fallback under that model's own routing, with backoff, at most `max_hops`.
+- **History replay**: agents on `Conversations\ReplaysUserWords` may replay prior user turns as words + kept evidence (`UserPromptEnvelope::wrap($context, $prompt, keep: [$extraction])`) instead of whole envelopes — default unchanged.
+- **Metering**: completed turns keep `status` `ok` and say `context.outcome` `empty` / `max_steps`; `UsageEvent::record()` meters a non-agent call; the conversation title gets its own `conversation_title` row on `conversations.title_model` / the cheapest model / the chat lane, and is generated from the user's words, not the envelope's context.
+- **Reply language**: `ReplyLanguage::forTurn($prompt, $accountLocale)` judges the user's own words by their sentence frame (function and request words; names and terms are neutral; pasted code, quotes and multiple-choice options excluded; an Arabic ask around pasted English is Arabic) and falls back to the account locale when the frame is tied or absent (Arabizi).
 
 ## Stopped and failed turns: interrupted usage and spend
 
@@ -494,6 +514,28 @@ It ships **source TypeScript with no build step**, so the consuming app's bundle
 optimizeDeps: { exclude: ['@saad5400/ai-kit'] },
 ssr: { noExternal: ['@saad5400/ai-kit'] },   // Inertia SSR builds
 ```
+
+## Upgrading to v0.17.0 (reply hygiene)
+
+Defaults that change behaviour for an app that does nothing:
+
+- **Stored assistant `content`** of multi-step turns no longer includes pre-tool narration (`chat.reply.final_step_only` false restores it).
+- **Tool names on the wire / in requests**: ClassifiedTool and AskUser tools without their own `name()` are now snake_case (`tools.canonical_names` false restores PascalCase). Update tests or clients that match `DeleteWidget` / `AskUser`.
+- **A turn no longer fails** on an unknown tool or a throwing tool handler (`chat.tool_errors.enabled` false restores the throw).
+- **A promise with no tool call** gets one extra request (`chat.reply_checks.enabled` false turns it off); the wire may then carry a `replace` frame and `done.reply`.
+- **A capacity-refused step hops** to the catalog fallback (`gateway.failover.client_side.enabled` false).
+- **Usage rows** of completed turns gain `context.outcome` (`empty` / `max_steps`); `status` is still `ok`, so billing and `status` filters are unchanged.
+- **Title generation** is a separate usage row, and with no `ai.providers.openrouter.models.text.cheapest` runs on the chat lane instead of `anthropic/claude-haiku-4.5` — this also applies to `#[UseCheapestModel]` agents.
+- **`ReplyLanguage::detect()`** decides by sentence frame instead of script share: an English ask with an Arabic name is English, an Arabic ask with English terms (or around pasted English) is Arabic, and ties / Arabizi return null (account locale). Quoted spans, quoted lines, a value after a colon and pasted multiple-choice options are ignored.
+- **A tool that throws while an approval resumes** becomes a failed tool result (named by class unless `tool_errors.expose`), not a leaked raw message. **Control-flow exceptions** (turn cancelled, kill switch, AI unavailable, budget, concurrency) thrown by a resumed tool now **propagate** and end the resume — laravel/ai used to swallow them into a tool result and run the next approved call.
+- **Tool-name fold rename** (always on, also with `chat.tool_errors.enabled` false): a call the model spelled differently from the offered tool (`ReadAttachment` for `read_attachment`, a paused pre-0.17 name) is renamed to the tool's real name before it runs — in the `tool` frames (running and done), `ToolResult->name`, stored `tool_calls` and approval cards.
+- **Reply-check retries are buffered, not streamed**: the retry arrives all at once after `StepRetried` (no progressive deltas); a retry that fails or comes back blank is dropped silently; a retry that only calls tools keeps the streamed text as its lead-in (no `StepRetried`).
+- **The announced-action retry also fires after earlier tool calls**: a final step that closes on a promise is retried even if an earlier step in the turn called a tool.
+- **`rewriteReply()` returning `''`** (or whitespace) is ignored: the streamed reply stands, and no empty `replace` is ever sent or stored.
+- **Conversation titles** of enveloped prompts are the user's words, not `Context for this turn…` — recovered from the last `UserPromptEnvelope::wrap()` in the same job / request, so wrap once per turn.
+- **`conversations.trace_retention_days`** default 14 → 90 (apps that pin it keep their value).
+
+Unchanged: `StreamEventMapper` `transformText` / `onError` / `beforeDone` / `doneUsing` / `runIntoBuffer`; `TurnBuffer` `start` / `append` / `fail` / `isCancelled`; `StreamResult::$text` / `$failed`; the vendor response's `events` / `conversationId` / `text`; `storeAssistantMessage(…, ?Throwable $exception)`; the store stays rebindable. History replay changes only for agents that adopt `ReplaysUserWords`.
 
 ## Upgrading to v0.16.0 (model refresh)
 

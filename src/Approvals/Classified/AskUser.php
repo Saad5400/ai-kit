@@ -8,6 +8,7 @@ use Laravel\Ai\Concerns\InteractsWithApprovals;
 use Laravel\Ai\Contracts\Approvable;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
+use Saad\AiKit\Agents\ToolName;
 use Stringable;
 
 /**
@@ -138,6 +139,6 @@ class AskUser implements Approvable, Tool
 
     public function name(): string
     {
-        return class_basename(static::class);
+        return ToolName::canonicalByDefault() ? ToolName::canonical(static::class) : class_basename(static::class);
     }
 }

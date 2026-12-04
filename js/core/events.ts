@@ -187,7 +187,25 @@ export type CitationsPayload = {
  */
 export type DonePayload = {
     conversation_id?: string
+    /**
+     * The final reply text — present when a `replace` frame was sent (0.17.0),
+     * so a client that ignores `replace` can still show the right reply.
+     */
+    reply?: string
 } & Record<string, unknown>
+
+/**
+ * The reply is THIS text, not what streamed (0.17.0) — at most once, after
+ * the last `delta` and before `done`. Sent when the server rewrote the
+ * finished reply, or when the model's final step was retried (its
+ * superseded text already streamed). A client replaces the turn's FINAL
+ * text — the text after its last tool / card / thinking — with `text`.
+ * Clients that predate it ignore it safely: the stored message and
+ * `done.reply` carry the same text.
+ */
+export type ReplacePayload = {
+    text: string
+}
 
 /**
  * The machine-readable reasons the kit puts on `error.code` — the role
@@ -233,6 +251,7 @@ export type ToolEvent = { event: 'tool'; data: ToolPayload }
 export type ApprovalEvent = { event: 'approval'; data: ApprovalPayload }
 export type QuestionEvent = { event: 'question'; data: QuestionPayload }
 export type CitationsEvent = { event: 'citations'; data: CitationsPayload }
+export type ReplaceEvent = { event: 'replace'; data: ReplacePayload }
 export type DoneEvent = { event: 'done'; data: DonePayload }
 export type ErrorEvent = { event: 'error'; data: ErrorPayload }
 
@@ -243,6 +262,7 @@ export type AiKitSseEvent =
     | ApprovalEvent
     | QuestionEvent
     | CitationsEvent
+    | ReplaceEvent
     | DoneEvent
     | ErrorEvent
 
@@ -275,6 +295,7 @@ const NAMES: readonly AiKitEventName[] = [
     'approval',
     'question',
     'citations',
+    'replace',
     'done',
     'error',
 ]

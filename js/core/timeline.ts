@@ -194,6 +194,18 @@ export function createTimeline(segments: Segment[] = []): Timeline {
         segments[at] = { type: 'card', card }
     }
 
+    // `replace`: the turn's final text — the text segments after its last
+    // tool, card or thinking — becomes exactly this text.
+    const replaceFinalText = (reply: string): void => {
+        while (segments.length > 0 && segments[segments.length - 1].type === 'text') {
+            segments.pop()
+        }
+
+        if (reply !== '') {
+            segments.push({ type: 'text', text: reply })
+        }
+    }
+
     return {
         segments,
         push(event: string, data: unknown): void {
@@ -214,6 +226,9 @@ export function createTimeline(segments: Segment[] = []): Timeline {
                     if (isCard(data)) {
                         upsertCard(data)
                     }
+                    break
+                case 'replace':
+                    replaceFinalText(text(data))
                     break
             }
         },

@@ -7,10 +7,12 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Exceptions\FailoverableException;
+use Laravel\Ai\Exceptions\InsufficientCreditsException;
 use Laravel\Ai\Gateway\OpenRouter\OpenRouterGateway;
 use Laravel\Ai\Gateway\StepContext;
 use Laravel\Ai\Gateway\StepResponse;
@@ -25,8 +27,12 @@ use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolCall as ToolCallEvent;
 use Laravel\Ai\Tools\ToolNameResolver;
+use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Catalog\ModelRouting;
+use Saad\AiKit\Replies\ReplyChecks;
+use Saad\AiKit\Replies\TurnSoFar;
 use Saad\AiKit\Streaming\ErrorCode;
+use Saad\AiKit\Streaming\Events\StepRetried;
 use Saad\AiKit\Streaming\TurnCancelledException;
 use Saad\AiKit\Support\TurnContext;
 use Saad\AiKit\Usage\InterruptedSpend;
@@ -105,21 +111,53 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         ?int $timeout,
         StepContext $stepContext,
     ): StepResponse {
-        $this->breaker?->guard($provider->name(), $model);
+        $chain = $this->failoverChain($model);
+        $last = null;
 
-        try {
-            $response = $this->guardedTextStep(
-                $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
-            );
-        } catch (Throwable $exception) {
-            $this->recordStepFailure($provider->name(), $model, $exception);
+        $called = false;
 
-            throw $exception;
+        foreach ($chain as $hop => $candidate) {
+            if ($hop > 0) {
+                $this->hopTo($candidate, $model, $hop, $last, $called);
+            }
+
+            try {
+                $this->breaker?->guard($provider->name(), $candidate);
+            } catch (Throwable $exception) {
+                if ($this->failsOver($exception, $hop, $chain)) {
+                    $last = $exception;
+                    $called = false;
+
+                    continue;
+                }
+
+                throw $exception;
+            }
+
+            $called = true;
+
+            try {
+                $response = $this->guardedTextStep(
+                    $provider, $candidate, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
+                );
+            } catch (Throwable $exception) {
+                $this->recordStepFailure($provider->name(), $candidate, $exception);
+
+                if ($this->failsOver($exception, $hop, $chain)) {
+                    $last = $exception;
+
+                    continue;
+                }
+
+                throw $exception;
+            }
+
+            $this->breaker?->recordSuccess($provider->name(), $candidate);
+
+            return $response;
         }
 
-        $this->breaker?->recordSuccess($provider->name(), $model);
-
-        return $response;
+        throw $last;
     }
 
     /**
@@ -141,11 +179,149 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         ?int $timeout,
         StepContext $stepContext,
     ): Generator {
-        $this->breaker?->guard($provider->name(), $model);
+        $chain = $this->failoverChain($model);
 
-        return $this->recordingStream($provider->name(), $model, $this->guardedStream(
-            $invocationId, $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
-        ));
+        if (count($chain) === 1) {
+            $this->breaker?->guard($provider->name(), $model);
+
+            return $this->recordingStream($provider->name(), $model, $this->withResolvedToolNames($this->guardedStream(
+                $invocationId, $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
+            ), $tools));
+        }
+
+        return $this->failingOverStream(
+            $chain, $invocationId, $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
+        );
+    }
+
+    /**
+     * The step on the first model of the chain that ACCEPTS the request.
+     * The request goes out before the first event is yielded (stock posts,
+     * then streams), so priming each candidate's stream is where a 429, an
+     * overloaded status or an open breaker surfaces — before anything has
+     * reached the consumer. Once a candidate has yielded, it owns the step:
+     * a mid-stream failure is the step's, as always.
+     *
+     * @param  list<string>  $chain
+     * @return Generator<int, StreamEvent, mixed, StepResponse|null>
+     */
+    protected function failingOverStream(
+        array $chain,
+        string $invocationId,
+        TextProvider $provider,
+        string $model,
+        ?string $instructions,
+        array $messages,
+        array $tools,
+        ?array $schema,
+        ?TextGenerationOptions $options,
+        ?int $timeout,
+        StepContext $stepContext,
+    ): Generator {
+        $last = null;
+
+        $called = false;
+
+        foreach ($chain as $hop => $candidate) {
+            if ($hop > 0) {
+                $this->hopTo($candidate, $model, $hop, $last, $called);
+            }
+
+            $called = false;
+
+            try {
+                $this->breaker?->guard($provider->name(), $candidate);
+
+                $called = true;
+
+                $stream = $this->recordingStream($provider->name(), $candidate, $this->withResolvedToolNames($this->guardedStream(
+                    $invocationId, $provider, $candidate, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
+                ), $tools));
+
+                $stream->current();
+            } catch (Throwable $exception) {
+                if ($this->failsOver($exception, $hop, $chain)) {
+                    $last = $exception;
+
+                    continue;
+                }
+
+                throw $exception;
+            }
+
+            return yield from $stream;
+        }
+
+        throw $last;
+    }
+
+    /**
+     * The models one step may be served by: the requested model, then —
+     * with `failover.client_side` on — its catalog `fallbacks`, up to
+     * `max_hops` of them.
+     *
+     * WHY, when the fallbacks already ride the request as OpenRouter's
+     * `models` array: the request's `provider.max_price` applies to EVERY
+     * model in that array, and a cheap primary's cap prices its fallbacks
+     * out (deepseek-v4-flash-0731 capped at 0.10/0.20 behind glm-5.3-flash at
+     * 0.15/0.50 and v4-pro at 0.58/1.74; today's 1017 at 0.05/0.30 behind
+     * 0731 at 0.13/0.23 and glm). A rate-limited primary therefore came back
+     * as a 429 with nowhere to fail over to — the Oct 11-15 storm, 24 failed
+     * turns. A hop re-sends the step AS the fallback model, under that
+     * model's own routing (its own chain and cap).
+     *
+     * @return list<string>
+     */
+    protected function failoverChain(string $model): array
+    {
+        $config = $this->config['failover']['client_side'] ?? [];
+
+        if (! ($config['enabled'] ?? true) || $this->routing === null) {
+            return [$model];
+        }
+
+        $fallbacks = array_slice(
+            array_values(array_diff($this->routing->fallbacksFor($model), [$model])),
+            0,
+            max(0, (int) ($config['max_hops'] ?? 2)),
+        );
+
+        return [$model, ...$fallbacks];
+    }
+
+    /**
+     * Whether a failure moves the step to the next model: a provider-health
+     * failure (rate limit, overload, connection, an open breaker) with a
+     * model still left. Insufficient credits are the account's, not the
+     * model's — another model would fail the same way.
+     *
+     * @param  list<string>  $chain
+     */
+    protected function failsOver(Throwable $exception, int $hop, array $chain): bool
+    {
+        return $hop < count($chain) - 1
+            && $exception instanceof FailoverableException
+            && ! $exception instanceof InsufficientCreditsException;
+    }
+
+    protected function hopTo(string $candidate, string $model, int $hop, ?Throwable $after, bool $called = true): void
+    {
+        $backoff = (int) ($this->config['failover']['client_side']['backoff_ms'] ?? 500);
+
+        // Back off only after a real call failed; a hop past a breaker-open
+        // model made no request, so there is nothing to wait out.
+        if ($backoff > 0 && $called) {
+            Sleep::for($backoff * $hop)->milliseconds();
+        }
+
+        TurnContext::flag('failover', $candidate);
+
+        Log::warning('ai-kit: model unavailable; failing the step over to its catalog fallback', [
+            'from' => $model,
+            'to' => $candidate,
+            'hop' => $hop,
+            'error' => $after === null ? null : $after::class.': '.$after->getMessage(),
+        ]);
     }
 
     /**
@@ -184,6 +360,24 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
                 $step = StepGuard::mergeRetry($step, parent::generateTextStep(
                     $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
                 ), keepFirstText: false);
+            }
+        }
+
+        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext, $options)) !== null) {
+            $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
+
+            try {
+                $retry = parent::generateTextStep(
+                    $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
+                );
+            } catch (Throwable $e) {
+                $retry = $this->keptOriginal($e);
+            }
+
+            if ($retry !== null && ! StepGuard::isBlank($retry)) {
+                $step = StepGuard::mergeReplyRetry($step, $retry);
+            } elseif ($retry !== null) {
+                $this->keptOriginal(null);
             }
         }
 
@@ -278,6 +472,42 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
                 }
 
                 $step = StepGuard::mergeRetry($step, $retry, keepFirstText: true);
+            }
+        }
+
+        // A step about to end the turn passes the reply checks
+        // (ReplyChecks; shipped: a promise of action with no tool call).
+        // On a nudge: ONE re-request in the same step, the nudge as a
+        // transient user message. The retry is BUFFERED, not streamed: only
+        // a retry that came back usable (no error, not blank) reaches the
+        // wire — a paragraph break, StepRetried (the mapper starts the step
+        // over and sends `replace`), then its events — and replaces the
+        // step. A retry that failed (429, a stream error, a throw) or came
+        // back blank is dropped and the original answer stands: a guard
+        // must never cost the user an answer they already had.
+        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext, $options)) !== null) {
+            $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
+
+            [$retry, $events] = $this->bufferedReplyRetry(parent::generateStreamStep(
+                $invocationId, $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
+            ));
+
+            // A retry that ACTS without words (tool calls, no text) keeps the
+            // streamed text as its lead-in: no StepRetried, so the wire, a
+            // paused turn's stored content and the step all keep what the
+            // user already read ({@see StepGuard::mergeReplyRetry()}).
+            if ($retry !== null && trim($retry->text) !== '') {
+                yield (new TextDelta($this->generateEventId(), $this->generateEventId(), "\n\n", time()))->withInvocationId($invocationId);
+                yield (new StepRetried($this->generateEventId(), $nudge['check'], time()))->withInvocationId($invocationId);
+            }
+
+            if ($retry !== null) {
+
+                foreach ($events as $event) {
+                    yield $event;
+                }
+
+                $step = StepGuard::mergeReplyRetry($step, $retry);
             }
         }
 
@@ -451,6 +681,110 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         );
     }
 
+    /**
+     * The turn's reply checks for a step that would end it — the first
+     * nudge, with the turn's one retry claimed — or null.
+     *
+     * @param  array<int, mixed>  $messages
+     * @param  array<int, mixed>  $tools
+     * @return array{check: string, nudge: string}|null
+     */
+    protected function replyNudge(StepResponse $step, array $messages, array $tools, bool $offeredTools, StepContext $stepContext, ?TextGenerationOptions $options = null): ?array
+    {
+        if (($step instanceof InspectedStepResponse && $step->markupLeaked) || ! StepGuard::endsTurn($step)) {
+            return null;
+        }
+
+        $offered = [];
+
+        if ($offeredTools) {
+            foreach ($tools as $tool) {
+                if ($tool instanceof Tool) {
+                    $offered[] = ToolNameResolver::resolve($tool);
+                }
+            }
+        }
+
+        return ReplyChecks::claimNudge($step->text, TurnSoFar::fromMessages($messages, $offered, $stepContext->isFinalStep, $options?->agent));
+    }
+
+    /**
+     * Run a reply-check retry to completion without yielding: its events and
+     * its step, or `[null, []]` when it errored, threw (control flow aside)
+     * or came back blank — the caller then keeps the original step.
+     *
+     * @return array{0: ?StepResponse, 1: list<StreamEvent>}
+     */
+    protected function bufferedReplyRetry(Generator $stream): array
+    {
+        $events = [];
+
+        try {
+            foreach ($stream as $event) {
+                if ($event instanceof Error) {
+                    $this->keptOriginal(null, $event->message);
+
+                    return [null, []];
+                }
+
+                if (! $event instanceof StreamStart) {
+                    $events[] = $event;
+                }
+            }
+
+            $retry = $stream->getReturn();
+        } catch (Throwable $e) {
+            $this->keptOriginal($e);
+
+            return [null, []];
+        }
+
+        if (! $retry instanceof StepResponse || StepGuard::isBlank($retry)) {
+            $this->keptOriginal(null);
+
+            return [null, []];
+        }
+
+        return [$retry, $events];
+    }
+
+    /**
+     * Log a dropped reply-check retry (rethrowing turn control flow) and
+     * return null — the original step stands.
+     */
+    protected function keptOriginal(?Throwable $e, ?string $error = null): null
+    {
+        if ($e !== null) {
+            foreach (ToolCallGuardLoop::PROPAGATE as $class) {
+                if ($e instanceof $class) {
+                    throw $e;
+                }
+            }
+        }
+
+        TurnContext::flag('reply_retry_dropped', $e !== null ? class_basename($e) : ($error !== null ? 'stream_error' : 'blank'));
+
+        Log::info('ai-kit: a reply-check retry failed or came back blank; the original answer stands', [
+            'exception' => $e !== null ? $e::class.': '.$e->getMessage() : null,
+            'error' => $error,
+        ]);
+
+        return null;
+    }
+
+    protected function flagReplyRetry(string $check, StepResponse $step, TextProvider $provider, string $model, StepContext $stepContext): void
+    {
+        TurnContext::flag('reply_retried', $check);
+
+        Log::info('ai-kit: a reply check sent the step back once', [
+            'check' => $check,
+            'provider' => $provider->name(),
+            'model' => $model,
+            'step' => $stepContext->stepNumber,
+            'reply' => PromiseDetector::closingSentence($step->text),
+        ]);
+    }
+
     protected function wrapUpInstruction(string $reason): string
     {
         return WrapUpInstruction::resolve($reason, $this->chat, $this->config);
@@ -496,6 +830,36 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
      * a throw into this generator (a stop, the mapper refusing to follow a
      * stream past its error) still lands here and propagates.
      */
+    /**
+     * Rename a tool call the model spelled differently (`ReadAttachment`
+     * for `read_attachment`, a pre-0.17 name) to the offered tool's real
+     * name BEFORE its `tool` (running) frame goes out. The event carries
+     * the same ToolCall object the step returns, so the loop, the result,
+     * the `done` frame and the stored step all see the one spelling
+     * ({@see ToolCallGuardLoop::resolveToolCalls()} does the same for the
+     * non-streamed path).
+     *
+     * @param  array<int, mixed>  $tools
+     */
+    protected function withResolvedToolNames(Generator $stream, array $tools): Generator
+    {
+        foreach ($stream as $key => $event) {
+            if ($event instanceof ToolCallEvent) {
+                $tool = ToolName::find($event->toolCall->name, $tools);
+
+                if ($tool !== null && ($name = ToolNameResolver::resolve($tool)) !== $event->toolCall->name) {
+                    TurnContext::flag('tool_name_repaired', $event->toolCall->name.' → '.$name);
+
+                    $event->toolCall->name = $name;
+                }
+            }
+
+            yield $key => $event;
+        }
+
+        return $stream->getReturn();
+    }
+
     protected function recordingStream(string $providerName, string $model, Generator $stream): Generator
     {
         $lastError = null;

@@ -1,6 +1,7 @@
 <?php
 
 use Saad\AiKit\Gateway\MarkupLeakFilter;
+use Saad\AiKit\Replies\AnnouncedActionCheck;
 
 return [
 
@@ -89,6 +90,19 @@ return [
         // list (502/503/504 + Cloudflare's 520/522/524), which always applies.
         'failover' => [
             'overloaded_statuses' => [500, 529],
+
+            // When the step's request itself is refused (429, overloaded,
+            // connection, an open breaker), re-send it AS the catalog
+            // fallback model, under that model's own routing — up to
+            // `max_hops` fallbacks, sleeping hop × backoff_ms first. Needed
+            // because the request's `provider.max_price` caps every model in
+            // the `models` array, so a cheap primary's cap prices its own
+            // fallbacks out (DECISIONS #32).
+            'client_side' => [
+                'enabled' => true,
+                'max_hops' => 2,
+                'backoff_ms' => 500,
+            ],
         ],
 
         // Enough step failures inside the window open the circuit for the
@@ -176,9 +190,19 @@ return [
     | persist encrypted with short retention); laravel/ai's Approvable
     | pause/resume — the kit's classified approval seam — reconstructs
     | paused turns from these traces, so turning this off also disables
-    | resumable approvals. `trace_retention_days` is the SEPARATE short
-    | window (#7: 7–30d) beyond which `ai-kit:prune-conversations` strips
-    | traces from old rows while the conversation itself lives on.
+    | resumable approvals. `trace_retention_days` is the SEPARATE window
+    | beyond which `ai-kit:prune-conversations` strips traces from old rows
+    | while the conversation itself lives on. 90 days since 0.17.0 (was 14;
+    | DECISIONS.md #39 — a 14-day window left audits of last month's turns
+    | with no tool calls to read). Apps that pin their own value keep it.
+    |
+    | `replay_user_envelopes` (0.17.0) is the default for agents using the
+    | kit's ReplaysUserWords trait: true replays prior user turns exactly as
+    | stored (whole prompt envelopes — today's behaviour); false replays the
+    | user's words plus the blocks the envelope marked to keep (attachment
+    | extractions), dropping per-turn context. Agents on laravel/ai's plain
+    | RemembersConversations are never affected; an agent may override
+    | `replayUserEnvelopes()`.
     |
     | `retention_days` is the idle window `ai-kit:prune-conversations`
     | deletes beyond (the --days option overrides per run). Retention is
@@ -193,7 +217,12 @@ return [
     'conversations' => [
         'encrypt' => true,
         'persist_tool_traces' => true,
-        'trace_retention_days' => 14,
+        'trace_retention_days' => 90,
+        'replay_user_envelopes' => true,
+        // laravel/ai's conversation-title call (0.17.0): null = the provider's
+        // configured cheapest model, else the chat lane — never the vendor's
+        // hard-coded default. Metered as its own `conversation_title` row.
+        'title_model' => env('AI_KIT_TITLE_MODEL'),
         'retention_days' => null,
     ],
 
@@ -931,6 +960,17 @@ return [
     |
     */
 
+    /*
+    | Tool names: ClassifiedTool and AskUser are called by the snake_case of
+    | their class basename (`Saad\\AiKit\\Agents\\ToolName`), the name every
+    | app's prompts use. false keeps the PascalCase basename. Either way the
+    | step loop resolves a name written in the other case when exactly one
+    | offered tool folds onto it (DECISIONS #33).
+    */
+    'tools' => [
+        'canonical_names' => true,
+    ],
+
     'chat' => [
         'model' => env('AI_KIT_CHAT_MODEL', 'deepseek/deepseek-v4.1-flash-1017'),
         'reasoning_effort' => env('AI_KIT_CHAT_REASONING_EFFORT', 'medium'),
@@ -940,6 +980,31 @@ return [
             'on_exhaustion' => true,
             'on_blank_final' => true,
             'instruction' => null,
+        ],
+        'reply' => [
+            'final_step_only' => true,
+        ],
+        'tool_errors' => [
+            'enabled' => true,
+            'unknown_tools' => true,
+            'handler_exceptions' => true,
+            'expose' => [
+                InvalidArgumentException::class,
+                DomainException::class,
+                UnexpectedValueException::class,
+            ],
+            'propagate' => [],
+        ],
+        'reply_checks' => [
+            'enabled' => true,
+            'defaults' => [
+                AnnouncedActionCheck::class,
+            ],
+            'announced_action' => [
+                'max_chars' => 600,
+                'instruction' => 'قلتَ إنك ستقوم بإجراء الآن لكنك لم تستدعِ أي أداة، فلم يحدث شيء. إمّا أن تستدعي الأداة المناسبة الآن، أو أن تجيب مباشرةً دون أن تَعِد بشيء لم تفعله. '
+                    .'You said you would do something now but called no tool, so nothing happened. Either call the right tool now, or answer directly without promising an action you have not taken.',
+            ],
         ],
     ],
 

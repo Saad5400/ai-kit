@@ -9,6 +9,7 @@ use Laravel\Ai\Messages\AssistantMessage;
 use Laravel\Ai\Messages\ToolResultMessage;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Responses\Data\FinishReason;
+use Saad\AiKit\Replies\ReplyChecks;
 
 /**
  * The decisions behind a guaranteed final answer — pure functions over a
@@ -48,6 +49,46 @@ class StepGuard
     public const STEP_EXHAUSTION = 'step_exhaustion';
 
     public const BLANK_FINAL = 'blank_final';
+
+    /**
+     * Whether this step would END the turn with its text as the reply: no
+     * tool calls, finished `stop`, nothing paused, nothing structured. The
+     * one place the reply checks run ({@see ReplyChecks}).
+     */
+    public static function endsTurn(StepResponse $step): bool
+    {
+        return $step->toolCalls === []
+            && $step->pendingApprovals === []
+            && $step->structured === null
+            && $step->finishReason === FinishReason::Stop;
+    }
+
+    /**
+     * A step with no text, no tool calls and nothing paused.
+     */
+    public static function isBlank(StepResponse $step): bool
+    {
+        return trim($step->text) === '' && $step->toolCalls === [] && $step->pendingApprovals === [];
+    }
+
+    /**
+     * Fold a reply-check retry into the step: the retry REPLACES the reply
+     * (its text, tool calls and finish reason win; usage is summed — both
+     * requests were billed). A retry with no text keeps the original text.
+     */
+    public static function mergeReplyRetry(StepResponse $first, StepResponse $retry): StepResponse
+    {
+        $merged = static::mergeRetry($first, $retry, keepFirstText: false);
+
+        // A retry with no words keeps the first text: a blank one is dropped
+        // before it gets here, and one that only calls tools turns the
+        // promise into the lead-in of the action it announced.
+        if (trim($retry->text) === '') {
+            $merged->text = $first->text;
+        }
+
+        return $merged;
+    }
 
     /**
      * Why this step needs a wrap-up completion, or null when it stands.

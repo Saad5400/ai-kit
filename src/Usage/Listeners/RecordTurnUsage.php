@@ -6,7 +6,10 @@ use Illuminate\Support\Facades\Context;
 use Laravel\Ai\Events\AgentPrompted;
 use Laravel\Ai\Events\AgentStreamed;
 use Laravel\Ai\Models\Conversation;
+use Laravel\Ai\Responses\AgentResponse;
+use Saad\AiKit\Conversations\ReplyText;
 use Saad\AiKit\Gateway\SpendCollector;
+use Saad\AiKit\Gateway\StepGuard;
 use Saad\AiKit\Support\TurnContext;
 use Saad\AiKit\Usage\ActiveRuns;
 use Saad\AiKit\Usage\Events\TurnUsageRecorded;
@@ -87,7 +90,7 @@ class RecordTurnUsage
             'duration_ms' => $durationMs,
             'ttft_ms' => $ttftMs,
             'status' => $response->hasPendingApprovals() ? 'paused' : 'ok',
-            'context' => $flags !== [] ? $flags : null,
+            'context' => ($context = $this->withOutcome($response, $flags)) !== [] ? $context : null,
             'created_at' => now(),
         ]);
 
@@ -100,6 +103,33 @@ class RecordTurnUsage
         // A generation cut off on the way to completion — a failover attempt,
         // a sub-agent — was still billed: price it after the fact.
         $this->interrupted?->track($usageEvent, $pending, TurnContext::turnId(), TurnContext::turnMeta());
+    }
+
+    /**
+     * The flags plus `outcome` for a completed turn that did not end well:
+     * `max_steps` (the step budget ran out) › `empty` (the turn ran the model
+     * and its reply has no text). `status` is NOT touched — apps bill and
+     * filter on `ok` (DECISIONS #40). A paused turn, or one that made no
+     * model call at all (a rejected approval resumes without one), has no
+     * outcome.
+     *
+     * @param  array<string, mixed>  $flags
+     * @return array<string, mixed>
+     */
+    protected function withOutcome(AgentResponse $response, array $flags): array
+    {
+        if ($response->hasPendingApprovals()) {
+            return $flags;
+        }
+
+        $outcome = match (true) {
+            ($flags['max_steps'] ?? false) === true,
+            ($flags['wrap_up'] ?? null) === StepGuard::STEP_EXHAUSTION => TurnUsageRecorded::MAX_STEPS,
+            $response->steps->isNotEmpty() && trim(ReplyText::of($response)) === '' => TurnUsageRecorded::EMPTY,
+            default => null,
+        };
+
+        return $outcome === null ? $flags : [...$flags, 'outcome' => $outcome];
     }
 
     /**

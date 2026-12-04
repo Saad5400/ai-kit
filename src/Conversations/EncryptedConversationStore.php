@@ -8,6 +8,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Laravel\Ai\Approvals\PendingApproval;
 use Laravel\Ai\Enums\MessageStatus;
 use Laravel\Ai\Exceptions\ApprovalMismatchException;
@@ -18,6 +19,7 @@ use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\Data\ToolResult;
 use Laravel\Ai\Storage\DatabaseConversationStore;
 use Laravel\Ai\Storage\StoredMessage;
+use Saad\AiKit\Streaming\StreamEventMapper;
 use Throwable;
 
 /**
@@ -132,10 +134,46 @@ class EncryptedConversationStore extends DatabaseConversationStore
      */
     protected function messageAttributes(string $messageId, string $conversationId, ?string $participantType, string|int|null $participantId, mixed $now, array $attributes): array
     {
+        $attributes = $this->withReplyContent($attributes);
+
         return $this->sealed(
             parent::messageAttributes($messageId, $conversationId, $participantType, $participantId, $now, $attributes),
             (string) ($attributes['role'] ?? 'assistant'),
         );
+    }
+
+    /**
+     * A title laravel/ai cut from a kit envelope (its fallbacks:
+     * `generate_title` off, or the title call failed) is the app's context,
+     * not the conversation: title it from the user's words instead
+     * ({@see UserPromptEnvelope::titleText()}). Any other title is stored
+     * as given.
+     */
+    public function storeConversation(?string $participantType, string|int|null $participantId, string $title, ?string $id = null): string
+    {
+        if (str_starts_with($title, UserPromptEnvelope::HEADER)) {
+            $title = Str::limit(UserPromptEnvelope::titleText($title), 100, preserveWords: true);
+        }
+
+        return parent::storeConversation($participantType, $participantId, $title, $id);
+    }
+
+    /**
+     * Replace a stored assistant reply's `content` with `$text` (sealed) —
+     * the persistence half of the mapper's `replace` frame
+     * ({@see StreamEventMapper::rewriteReply()}).
+     * Only `content` changes: the row's `steps` keep every step's content
+     * and tool calls exactly as the model produced them (the model's own
+     * history, and any reader of the trace, still see what happened).
+     * A failed row is left as it is. Returns whether a row changed.
+     */
+    public function rewriteReply(string $messageId, string $text): bool
+    {
+        return $this->table($this->messagesTable())
+            ->where('id', $messageId)
+            ->where('role', 'assistant')
+            ->where('status', '!=', MessageStatus::Failed->value)
+            ->update($this->sealed(['content' => $text], 'assistant')) > 0;
     }
 
     /**
@@ -182,14 +220,14 @@ class EncryptedConversationStore extends DatabaseConversationStore
 
         $now = now();
 
-        $this->table($this->messagesTable())->where('id', $paused->id)->update($this->sealed([
+        $this->table($this->messagesTable())->where('id', $paused->id)->update($this->sealed($this->withReplyContent([
             'content' => blank($response->text) ? (string) ConversationContent::reveal($paused->content) : $response->text,
             'steps' => $steps->toJson(),
             'usage' => json_encode(TextUsage::fromArray($this->decoded($paused->usage))->add($response->usage)),
             'meta' => json_encode($this->mergedMeta($paused, $response, $exception)),
             'status' => $this->statusFor($response, $exception),
             'updated_at' => $now,
-        ], 'assistant'));
+        ]), 'assistant'));
 
         if (! $response->hasPendingApprovals()) {
             $this->forgetReplayBlocks($conversationId);
@@ -296,6 +334,48 @@ class EncryptedConversationStore extends DatabaseConversationStore
             ->orderByDesc('id')
             ->cursorPaginate($perPage, ['*'], $cursorName, $cursor)
             ->through(fn (object $record): StoredMessage => StoredMessage::fromArray((array) $this->revealed($record)));
+    }
+
+    /**
+     * The stored `content` of an assistant row is the turn's REPLY
+     * ({@see ReplyText}): the last step's text, not every step's text glued
+     * together — so the narration a model wrote before its tool calls never
+     * reaches a reloaded thread, an admin viewer or a transcript export.
+     * The steps keep every word (the model's history replays them as they
+     * were). A FAILED row keeps its content untouched: it is the partial
+     * text the user watched stream. Off with
+     * `ai-kit.chat.reply.final_step_only` = false.
+     *
+     * Runs on the plaintext attributes, before sealing, on both write paths
+     * (every insert, and the resume that folds into a paused row).
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    protected function withReplyContent(array $attributes): array
+    {
+        if (($attributes['role'] ?? 'assistant') !== 'assistant'
+            || ! array_key_exists('content', $attributes)
+            || ! is_string($attributes['steps'] ?? null)
+            || ! ReplyText::finalStepOnly()) {
+            return $attributes;
+        }
+
+        $status = $attributes['status'] ?? null;
+
+        if (($status instanceof MessageStatus ? $status : MessageStatus::tryFrom((string) $status)) === MessageStatus::Failed) {
+            return $attributes;
+        }
+
+        $steps = parent::decoded($attributes['steps']);
+
+        if ($steps === []) {
+            return $attributes;
+        }
+
+        $attributes['content'] = ReplyText::fromSteps(array_values(array_filter($steps, is_array(...))));
+
+        return $attributes;
     }
 
     /**

@@ -119,7 +119,7 @@ class GatewayServiceProvider extends ServiceProvider
      */
     protected function registerOpenRouterDriver(): void
     {
-        Ai::extend('openrouter', fn (Application $app, array $config): OpenRouterProvider => (new OpenRouterProvider(
+        Ai::extend('openrouter', fn (Application $app, array $config): OpenRouterProvider => (new GuardedOpenRouterProvider(
             $config,
             $app->make(Dispatcher::class),
         ))->useTextGateway($app->make(ReasoningOpenRouterGateway::class)));
