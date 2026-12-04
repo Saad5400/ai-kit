@@ -29,34 +29,48 @@ final class PromiseDetector
     private const ARABIC = [
         // سأبدأ / سأترجم / سأقوم / سألخص … — not سأل(ت|ني…) "asked", not
         // سأكون/سأبقى/سأظل "will be"
-        '(?<!\p{Arabic})(?:و|ف)?سأ(?!ل(?:ت|تني|تك|تم|ني|ك|وا|ه)?(?!\p{Arabic})|كون|بقى|ظل)\p{Arabic}{2,}',
+        '(?<![\p{L}\p{M}])(?:و|ف)?سأ(?!ل(?:ت|تني|تك|تم|ني|ك|وا|ه)?(?![\p{L}\p{M}])|كون|بقى|ظل)\p{Arabic}{2,}',
         // سوف أ…
         'سوف\s+أ\p{Arabic}+',
         // راح/رح/حـ أسوي (Gulf / Levantine future)
-        '(?<!\p{Arabic})(?:راح|رح|حا)\s+(?:أ|ا)\p{Arabic}+',
+        '(?<![\p{L}\p{M}])(?:راح|رح|حا)\s+(?:أ|ا)\p{Arabic}+',
         // دعني / دعيني / دعوني / خليني / خلني / اسمح لي + verb
-        '(?<!\p{Arabic})(?:دعني|دعيني|دعوني|خليني|خلني|خلّيني|اسمحي?\s+لي)\s+\p{Arabic}+',
-        // جاري / جارٍ الترجمة, سيتم … الآن
-        '(?<!\p{Arabic})(?:جاري|جارٍ|جار)\s+\p{Arabic}+',
-        '(?<!\p{Arabic})سيتم\s+\p{Arabic}+',
-        // أترجمه لك الآن / الحين / فورًا / حالًا
-        '(?<!\p{Arabic})أ\p{Arabic}{2,}(?:\s+\p{Arabic}+){0,3}\s+(?:الآن|الان|الحين|فور(?:ًا|ا|اً)|حال(?:ًا|ا|اً)|دحين|هلأ)',
+        '(?<![\p{L}\p{M}])(?:دعني|دعيني|دعوني|خليني|خلني|خلّيني|اسمحي?\s+لي)\s+\p{Arabic}+',
+        // جاري / جارٍ + an action noun (not «جاري العمل على تحسين الموقع»)
+        '(?<![\p{L}\p{M}])(?:جاري|جارٍ|جار)\s+(?:ال)?(?:ترجمة|تنفيذ|بحث|إنشاء|انشاء|تحضير|معالجة|رفع|إرسال|ارسال|تحويل|تجهيز|تحميل|تلخيص|توليد)',
+        // سيتم … only with an immediacy word («سيتم إضافة الدرس الأسبوع القادم» is a schedule)
+        '(?<![\p{L}\p{M}])سيتم\s+\p{Arabic}+.*(?:الآن|الان|حال(?:ًا|ا|اً)|فور(?:ًا|ا|اً)|خلال\s+لحظات|بعد\s+قليل)',
+        // أترجمه لك الآن / الحين / فورًا / حالًا — action verbs only («أنت الآن…», «أنا الآن متاح» are not)
+        '(?<![\p{L}\p{M}])(?:و|ف)?أ(?:بدأ|ترجم|نشئ|جهز|جهّز|حضر|حضّر|فتح|بحث|شغل|شغّل|طلق|عد|عدّ|سوي|حول|حوّل|رفع|نفذ|نفّذ|لخص|لخّص|راجع|تحقق|جرب|جرّب|شيك|طلع|ولد|ولّد|رسل|كمل|كمّل)\p{Arabic}*(?:\s+\p{Arabic}+){0,3}\s+(?:الآن|الان|الحين|فور(?:ًا|ا|اً)|حال(?:ًا|ا|اً)|دحين|هلأ)',
     ];
 
     /** First-person "about to act" openers, English. */
     private const ENGLISH = [
-        "\\b(?:i'?ll|i\\s+will|i\\s+am\\s+going\\s+to|i'?m\\s+going\\s+to|i'?m\\s+about\\s+to|i\\s+shall)\\s+(?:now\\s+|go\\s+ahead\\s+and\\s+|first\\s+)?(?!be\\b|need\\b|wait\\b|have\\b|let\\b)[a-z]+",
+        "\\b(?:i'?ll|i\\s+will|i\\s+am\\s+going\\s+to|i'?m\\s+going\\s+to|i'?m\\s+about\\s+to|i\\s+shall)\\s+(?:now\\s+|go\\s+ahead\\s+and\\s+|first\\s+)?(?!be\\b|need\\b|wait\\b|have\\b|let\\b|leave\\b|note\\b|assume\\b|admit\\b|say\\b|mention\\b|remind\\b|keep\\b)[a-z]+",
         '\\blet\\s+me\\s+(?!know\\b)[a-z]+',
         '\\b(?:allow|give)\\s+me\\s+(?:a\\s+)?(?:moment|second|minute|sec)\\b',
-        '\\b(?:one|just\\s+a)\\s+(?:moment|second|sec|minute)\\b',
-        '\\b(?:starting|working\\s+on\\s+it|on\\s+it|translating|generating|creating)\\b.*\\bnow\\b',
+        '\\b(?:one|just\\s+a)\\s+(?:moment|second|sec|minute)\\b(?!\\s+of\\b)',
+        "\\b(?:i'?m|i\\s+am|we'?re|we\\s+are)\\s+(?:now\\s+)?(?:starting|working\\s+on\\s+it|on\\s+it|translating|generating|creating)\\b",
     ];
 
-    /** Words that make the closing sentence wait on the user. */
+    /**
+     * Words that make the closing sentence NOT a promise the assistant owes:
+     * it waits on the user (a condition, a request, an invitation to ask),
+     * it refuses (a negation), or it hands off to a person (the teacher will
+     * reply — no tool does that).
+     */
     private const DEFERRALS = [
-        // Arabic: if / when / once / after / as soon as; send / attach / tell me
-        '(?<!\p{Arabic})(?:إذا|اذا|إن|لو|عندما|عند|بمجرد|متى|بعد|بعدها|عندها|أرسل|ارسل|أرسلي|ارسلي|أرفق|ارفق|أرفقي|ارفقي|ابعث|ابعثي|قل|قولي|أخبرني|اخبرني|حدد|حددي)(?!\p{Arabic})',
-        '\b(?:if|once|when|whenever|after|as\s+soon\s+as|unless|send|attach|upload|tell\s+me|let\s+me\s+know|confirm|which|would\s+you|do\s+you|should\s+i|shall\s+i)\b',
+        // Arabic: if / when / once / after / as soon as; send / attach / tell me;
+        // invitations: write / go ahead / mention / ask / upload
+        '(?<![\p{L}\p{M}])(?:و|ف)?(?:إذا|اذا|إن|لو|عندما|عند|بمجرد|متى|بعد|بعدها|عندها|أرسل|ارسل|أرسلي|ارسلي|أرفق|ارفق|أرفقي|ارفقي|ابعث|ابعثي|قل|قولي|أخبرني|اخبرني|حدد|حددي|اكتب|اكتبي|تفضل|تفضلي|تفضّل|تفضّلي|اذكر|اذكري|اسأل|اسألي|ارفع|ارفعي)(?![\p{L}\p{M}])',
+        '\b(?:if|once|when|whenever|after|as\s+soon\s+as|unless|send|attach|upload|tell\s+me|let\s+me\s+know|confirm|which|would\s+you|do\s+you|should\s+i|shall\s+i|ask\s+me|feel\s+free|go\s+ahead\s+and\s+(?:ask|type|send))\b',
+        // negation: I can't / I won't / not now
+        '(?<![\p{L}\p{M}])لن\s+(?:أ|ا)\p{Arabic}+',
+        '(?<![\p{L}\p{M}])(?:لا\s+(?:أستطيع|استطيع|يمكن|يمكنني|أقدر|اقدر)|ما\s+(?:أقدر|اقدر|أستطيع|اقدر)|ما\s+راح|مب\s+قادر)',
+        "\\b(?:can'?t|cannot|can\\s+not|won'?t|will\\s+not|unable|not\\s+able|don'?t|do\\s+not)\\b",
+        // a hand-off to a person: the teacher / the instructor will reply
+        '(?<![\p{L}\p{M}])(?:ال|لل|بال|وال|فال)?(?:مدرس|مدرّس|مدرسة|أستاذ|استاذ|أستاذة|معلم|معلّم|دكتور|إدارة|ادارة|دعم)(?![\p{L}\p{M}])',
+        '\b(?:teacher|instructor|tutor|professor|support\s+team|admin)\b',
     ];
 
     /**
@@ -102,7 +116,9 @@ final class PromiseDetector
     {
         $text = preg_replace('/[*_`>#]+/u', '', $text) ?? $text;
 
-        $parts = preg_split('/(?<=[.!。؛])\s+|\n+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        // A colon ends a sentence too: «سأشرح لك الفكرة: المتغير هو…» closes
+        // on the explanation, not on the announcement before it.
+        $parts = preg_split('/(?<=[.!。؛:])\s+|\n+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         for ($i = count($parts) - 1; $i >= 0; $i--) {
             // Keep the sentence's own question mark (it disqualifies it);

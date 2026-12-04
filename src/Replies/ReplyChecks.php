@@ -20,7 +20,9 @@ use Throwable;
  * check — after it, no check is consulted again in that invocation.
  *
  * WHICH CHECKS: the `ai-kit.chat.reply_checks.defaults` classes (shipped:
- * {@see AnnouncedActionCheck}), then whatever the app registered for this
+ * {@see AnnouncedActionCheck}) — or, for an agent implementing
+ * {@see ConfiguresReplyChecks}, the classes it returns (`[]` turns the
+ * defaults off for that agent) — then whatever the app registered for this
  * turn with {@see register()}. Registrations are per turn: cleared by
  * {@see TurnContext::beginTurn()} and `endTurn()`, so
  * register AFTER the turn began (inside TurnRunner's stream closure; after
@@ -89,7 +91,7 @@ final class ReplyChecks
             return null;
         }
 
-        foreach (self::checks() as $check) {
+        foreach (self::checks($turn) as $check) {
             try {
                 $nudge = $check instanceof ReplyCheck ? $check->check($reply, $turn) : $check($reply, $turn);
             } catch (Throwable $exception) {
@@ -128,11 +130,15 @@ final class ReplyChecks
     /**
      * @return list<ReplyCheck|Closure>
      */
-    private static function checks(): array
+    private static function checks(TurnSoFar $turn): array
     {
         $defaults = [];
 
-        foreach ((array) config('ai-kit.chat.reply_checks.defaults', []) as $class) {
+        $classes = $turn->agent instanceof ConfiguresReplyChecks
+            ? $turn->agent->replyChecks()
+            : (array) config('ai-kit.chat.reply_checks.defaults', []);
+
+        foreach ($classes as $class) {
             if (is_string($class) && class_exists($class)) {
                 $defaults[] = app($class);
             }

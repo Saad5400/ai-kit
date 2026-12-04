@@ -27,6 +27,7 @@ final readonly class TurnSoFar
         public array $offeredTools = [],
         public bool $isFinalStep = false,
         public ?string $userMessage = null,
+        public ?object $agent = null,
     ) {}
 
     /**
@@ -35,7 +36,7 @@ final readonly class TurnSoFar
      * @param  array<int, mixed>  $messages
      * @param  list<string>  $offeredTools
      */
-    public static function fromMessages(array $messages, array $offeredTools = [], bool $isFinalStep = false): self
+    public static function fromMessages(array $messages, array $offeredTools = [], bool $isFinalStep = false, ?object $agent = null): self
     {
         $calls = [];
         $results = [];
@@ -57,7 +58,7 @@ final readonly class TurnSoFar
             }
         }
 
-        return new self($calls, $results, $offeredTools, $isFinalStep, $user);
+        return new self($calls, $results, $offeredTools, $isFinalStep, $user, $agent);
     }
 
     public function usedTools(): bool

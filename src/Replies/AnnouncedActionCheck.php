@@ -6,8 +6,8 @@ use Saad\AiKit\Gateway\PromiseDetector;
 
 /**
  * The first {@see ReplyCheck}: a reply that announces an imminent action
- * («سأبدأ الترجمة الآن», "I'll translate it now") while the turn has called
- * no tool — though tools were on offer — gets one retry with a nudge to
+ * («سأبدأ الترجمة الآن», "I'll translate it now") on a step that called no
+ * tool — though tools were on offer — gets one retry with a nudge to
  * either act or answer without promising (catodemy AI audit 2026-12,
  * §2.5). Language-aware detection lives in {@see PromiseDetector}.
  *
@@ -20,7 +20,11 @@ class AnnouncedActionCheck implements ReplyCheck
 
     public function check(string $reply, TurnSoFar $turn): ?string
     {
-        if ($turn->offeredTools === [] || $turn->usedTools()) {
+        // Judged on the step that would end the turn — which called nothing
+        // — not on the turn: «سأبدأ ترجمة الملف.» after a read_attachment
+        // is still a promise of an action that never ran (QA M1, the
+        // audit's own case).
+        if ($turn->offeredTools === []) {
             return null;
         }
 

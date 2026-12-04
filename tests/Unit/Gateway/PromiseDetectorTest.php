@@ -47,6 +47,37 @@ it('leaves answers, questions, conditions and offers alone', function (string $r
     'تمت ترجمة ملف Unit1.pdf إلى العربية بنجاح ✅',
     'The answer is 42.',
     '',
+    // QA M2 false positives — a colon ends the announcement, the answer follows
+    'سأشرح لك الفكرة: المتغير هو اسم يشير إلى قيمة في الذاكرة',
+    'سألخص لك النقاط: أولاً المتغيرات، ثانياً الحلقات',
+    'خليني أوضح: الـ for loop تمشي على كل عنصر',
+    'رح أعطيك مثال: x = 5',
+    'Let me explain: a variable is a named reference to a value',
+    "I'll explain with an example: x = 5 stores 5 in x",
+    // «… الآن» without an action verb; negations
+    'أنت الآن في الفصل الثالث',
+    'أنا الآن متاح للمساعدة',
+    'أعتذر، لا أستطيع فتح الملف الآن',
+    'ما أقدر أساعدك الآن',
+    "I can't open that file right now",
+    // invitations to the user
+    'اكتب سؤالك وسأجيبك',
+    'تفضل اسأل وسأساعدك',
+    'أهلًا بك، تفضل واذكر سؤالك، وسأجيبك بإذن الله.',
+    'أهلًا 😊 موجود، جاهز. اكتب سؤالك عن مادة جافا أو أي ملف أو درس داخل الكورس وسأساعدك فورًا.',
+    // hand-offs to a person
+    'سأترك الأستاذ(ة) يردّ عليك شخصياً هنا في هذه المحادثة.',
+    'استأذنك، خليني أسلم لك هذا للمدرس يرد عليك هنا بنفسه 🙏',
+    'والاستفسار هذا يحتاج ردًا شخصيًا من المدرس، سأحول له الرسالة.',
+    'The teacher will reply to you here.',
+    // schedules, other people, non-action verbs
+    'جاري العمل على تحسين الموقع من فريقنا',
+    'سيتم إضافة الدرس القادم الأسبوع القادم',
+    "That's correct. I'll leave the rest to you as practice",
+    'The deadline is next week, so start working on it now',
+    "I'm going to assume you meant Python 3",
+    'One moment of attention: the index starts at 0',
+    "I'll note that your loop never terminates because i never changes",
 ]);
 
 it('ignores replies longer than the cap', function () {

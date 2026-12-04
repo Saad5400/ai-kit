@@ -349,7 +349,7 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             }
         }
 
-        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext)) !== null) {
+        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext, $options)) !== null) {
             $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
 
             try {
@@ -471,7 +471,7 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         // step. A retry that failed (429, a stream error, a throw) or came
         // back blank is dropped and the original answer stands: a guard
         // must never cost the user an answer they already had.
-        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext)) !== null) {
+        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext, $options)) !== null) {
             $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
 
             [$retry, $events] = $this->bufferedReplyRetry(parent::generateStreamStep(
@@ -668,7 +668,7 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
      * @param  array<int, mixed>  $tools
      * @return array{check: string, nudge: string}|null
      */
-    protected function replyNudge(StepResponse $step, array $messages, array $tools, bool $offeredTools, StepContext $stepContext): ?array
+    protected function replyNudge(StepResponse $step, array $messages, array $tools, bool $offeredTools, StepContext $stepContext, ?TextGenerationOptions $options = null): ?array
     {
         if (($step instanceof InspectedStepResponse && $step->markupLeaked) || ! StepGuard::endsTurn($step)) {
             return null;
@@ -684,7 +684,7 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             }
         }
 
-        return ReplyChecks::claimNudge($step->text, TurnSoFar::fromMessages($messages, $offered, $stepContext->isFinalStep));
+        return ReplyChecks::claimNudge($step->text, TurnSoFar::fromMessages($messages, $offered, $stepContext->isFinalStep, $options?->agent));
     }
 
     /**

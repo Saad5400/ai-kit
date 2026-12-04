@@ -27,9 +27,10 @@ it('gives the shipped default check\'s nudge for an announced action', function 
         ->and($claimed['nudge'])->toContain('called no tool');
 });
 
-it('passes an announced action when no tool was offered or one was used', function () {
+it('passes an announced action when no tool was offered, and judges the step, not the turn', function () {
     expect((new AnnouncedActionCheck)->check('سأبدأ الترجمة الآن.', replyTurn([])))->toBeNull()
-        ->and((new AnnouncedActionCheck)->check('سأبدأ الترجمة الآن.', replyTurn(used: true)))->toBeNull();
+        // QA M1: an earlier tool call does not excuse a promise on the final step
+        ->and((new AnnouncedActionCheck)->check('سأبدأ ترجمة الملف.', replyTurn(used: true)))->not->toBeNull();
 });
 
 it('grants ONE retry per turn, shared across every check', function () {

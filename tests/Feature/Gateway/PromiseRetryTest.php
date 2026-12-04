@@ -4,6 +4,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Saad\AiKit\Conversations\ConversationContent;
+use Saad\AiKit\Replies\ConfiguresReplyChecks;
 use Saad\AiKit\Streaming\StreamEventMapper;
 use Saad\AiKit\Tests\Support\FragileToolsAgent;
 use Saad\AiKit\Tests\Support\OpenRouterSse;
@@ -34,6 +35,14 @@ beforeEach(function () {
         return array_shift($GLOBALS['promiseReplies']) ?? throw new OutOfBoundsException('No reply queued.');
     });
 });
+
+class RoomyFragileToolsAgent extends FragileToolsAgent
+{
+    public function maxSteps(): int
+    {
+        return 6;
+    }
+}
 
 function promiseQueue(mixed ...$bodies): void
 {
@@ -119,12 +128,40 @@ it('retries only once, even when the retry promises again', function () {
         ->and(FragileToolsAgent::$calls)->toBe(0);
 });
 
-it('does not retry once the turn has used a tool', function () {
-    promiseQueue(promiseToolCall(), promiseText('Let me check the next chapter too.'));
+it('QA M1: retries a promise on the final step even after an earlier tool call (the audit case)', function () {
+    promiseQueue(
+        OpenRouterSse::body([
+            OpenRouterSse::chunk(['content' => 'دعيني أفتح الملف المرفق لأفهم المشكلة.']),
+            OpenRouterSse::chunk(['tool_calls' => [['index' => 0, 'id' => 'call_find', 'type' => 'function', 'function' => ['name' => 'FindFile', 'arguments' => '{"id":"a1"}']]]], finishReason: 'tool_calls'),
+            OpenRouterSse::usageFrame(['prompt_tokens' => 10, 'completion_tokens' => 3, 'cost' => 0.001]),
+        ]),
+        promiseText('فهمت — هذا الملف لم يُترجم كاملًا. سأبدأ ترجمة الملف.'),
+        promiseText('أحتاج موافقتك على بطاقة الترجمة أولًا.'),
+    );
 
-    promiseRun();
+    // a real step budget: the promise is not on the tool-less final step
+    [$result] = promiseRun(RoomyFragileToolsAgent::class);
 
-    expect($GLOBALS['promiseRequests'])->toHaveCount(2);
+    expect($GLOBALS['promiseRequests'])->toHaveCount(3)
+        ->and($result->answer())->toBe('أحتاج موافقتك على بطاقة الترجمة أولًا.')
+        ->and(promiseStoredReply())->toBe('أحتاج موافقتك على بطاقة الترجمة أولًا.');
+});
+
+it('QA M2: an agent can turn the default checks off', function () {
+    promiseQueue(promiseText('سأبدأ الترجمة الآن.'));
+
+    (new StreamEventMapper)->run(
+        (new class extends FragileToolsAgent implements ConfiguresReplyChecks
+        {
+            public function replyChecks(): array
+            {
+                return [];
+            }
+        })->forUser((object) ['id' => 7])->stream('ترجم لي هذا الملف', provider: 'openrouter', model: 'test/model'),
+        fn () => null,
+    );
+
+    expect($GLOBALS['promiseRequests'])->toHaveCount(1);
 });
 
 it('does not retry an ordinary answer', function () {
