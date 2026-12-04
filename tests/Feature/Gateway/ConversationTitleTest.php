@@ -4,6 +4,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Laravel\Ai\Contracts\ConversationStore;
 use Saad\AiKit\Conversations\EncryptedConversationStore;
 use Saad\AiKit\Conversations\UserPromptEnvelope;
@@ -95,4 +96,25 @@ it('cleans the vendor\'s fallback title (generate_title off) to the user\'s word
     expect(DB::table('agent_conversations')->value('title'))->toBe('help me with java classes')
         ->and(UserPromptEnvelope::titleText('plain words'))->toBe('plain words')
         ->and(UserPromptEnvelope::titleText(UserPromptEnvelope::HEADER."\n\nctx\n\n".UserPromptEnvelope::SENTINEL.'hello'))->toBe('hello');
+});
+
+it('re-QA privacy: another user\'s words never become a title', function () {
+    $a = UserPromptEnvelope::wrap(["Attachments:\n- grades.pdf"], 'My national ID is 1234567890, please fix my grade');
+
+    // Same worker, user A's job: the vendor's cut of A's envelope gives A's words.
+    expect(UserPromptEnvelope::titleText(Str::limit($a, 50, preserveWords: true)))->toBe('My national ID is 1234567890, please fix my grade');
+
+    // User B types only the header (bare prompt: wrap() clears the memory).
+    $b = UserPromptEnvelope::HEADER;
+    expect(UserPromptEnvelope::wrap([], $b))->toBe($b)
+        ->and(UserPromptEnvelope::titleText($b))->toBe($b);
+
+    // A header-prefixed text that is not an exact vendor cut never matches.
+    UserPromptEnvelope::wrap(["Attachments:\n- grades.pdf"], 'My national ID is 1234567890, please fix my grade');
+    expect(UserPromptEnvelope::titleText(UserPromptEnvelope::HEADER."\nAttach"))->toBe(UserPromptEnvelope::HEADER."\nAttach")
+        ->and(UserPromptEnvelope::titleText(UserPromptEnvelope::HEADER))->toBe(UserPromptEnvelope::HEADER);
+
+    // The next queue job (or Octane request) starts with no memory at all.
+    app()->forgetScopedInstances();
+    expect(UserPromptEnvelope::titleText(Str::limit($a, 50, preserveWords: true)))->toBe(Str::limit($a, 50, preserveWords: true));
 });

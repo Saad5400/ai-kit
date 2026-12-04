@@ -2,6 +2,10 @@
 
 namespace Saad\AiKit\Conversations;
 
+use ArrayObject;
+use Illuminate\Container\Container;
+use Illuminate\Support\Str;
+
 /**
  * The ONE prompt envelope for user turns that carry app context — and the ONE
  * rule for showing such a stored turn back as just the user's own words.
@@ -70,31 +74,45 @@ class UserPromptEnvelope
     {
         $envelope = self::wrapped($contextBlocks, $prompt, $keep);
 
-        if ($envelope !== $prompt) {
-            self::$lastWrapped = [$envelope, $prompt];
-        }
+        // Every wrap replaces the memory — a bare prompt clears it — so a
+        // title is only ever matched against THIS turn's envelope.
+        self::memory()->exchangeArray($envelope === $prompt ? [] : [$envelope, $prompt]);
 
         return $envelope;
     }
 
+    /** The container key of the last-wrap memory ({@see memory()}). */
+    private const MEMORY = 'ai-kit.user-prompt-envelope.last';
+
     /**
-     * The last envelope {@see wrap()} wrote in this process and the words
-     * it wrapped — so {@see titleText()} can recover the words from a COPY
-     * of the envelope that was truncated before the sentinel.
+     * The last envelope {@see wrap()} wrote and the words it wrapped, so
+     * {@see titleText()} can recover the words from laravel/ai's TRUNCATED
+     * copy. Held in a SCOPED container instance: the queue worker (and
+     * Octane) forget it before every job / request, so one user's words can
+     * never title another user's conversation.
      *
-     * @var array{0: string, 1: string}|null
+     * @return ArrayObject<int, string>
      */
-    private static ?array $lastWrapped = null;
+    private static function memory(): ArrayObject
+    {
+        $container = Container::getInstance();
+
+        if (! $container->bound(self::MEMORY)) {
+            $container->scoped(self::MEMORY, fn (): ArrayObject => new ArrayObject);
+        }
+
+        return $container->make(self::MEMORY);
+    }
 
     /**
      * The user's words for a conversation title. laravel/ai titles a
      * conversation from `Str::limit($prompt, 500)` (and falls back to
-     * `Str::limit($prompt, 50|100)`), which for an envelope is mostly the
-     * app's context — the sentinel and the words are often cut off. A
-     * text that is not an envelope passes through; a whole envelope gives
-     * its words; a truncated one gives the words of the envelope this
-     * process last wrapped when it is a prefix of it. Otherwise the text
-     * passes through unchanged (nothing better is known).
+     * `Str::limit($prompt, 100|50, preserveWords: true)`), which for an
+     * envelope is mostly the app's context — the sentinel and the words are
+     * often cut off. A text that is not an envelope passes through; a whole
+     * envelope gives its words; a truncated one gives the words only when
+     * it is EXACTLY one of those vendor cuts of the envelope this turn
+     * wrapped. Otherwise the text passes through unchanged.
      */
     public static function titleText(string $text): string
     {
@@ -106,13 +124,21 @@ class UserPromptEnvelope
             return self::displayText($text);
         }
 
-        $prefix = str_ends_with($text, '...') ? substr($text, 0, -3) : $text;
+        $memory = self::memory();
 
-        if (self::$lastWrapped !== null && str_starts_with(self::$lastWrapped[0], rtrim($prefix))) {
-            return self::$lastWrapped[1];
+        if (count($memory) !== 2) {
+            return $text;
         }
 
-        return $text;
+        [$envelope, $words] = [$memory[0], $memory[1]];
+
+        $cuts = [
+            Str::limit($envelope, 500),
+            Str::limit($envelope, 100, preserveWords: true),
+            Str::limit($envelope, 50, preserveWords: true),
+        ];
+
+        return in_array($text, $cuts, true) ? $words : $text;
     }
 
     /**
