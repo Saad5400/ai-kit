@@ -241,7 +241,10 @@ class ToolCallGuardLoop extends TextGenerationLoop
     {
         // A call that resolved through the fold is renamed to the tool's
         // real name, so its result, its chip and the stored step all carry
-        // one spelling — the one the model will see offered next step.
+        // one spelling — the one the model will see offered next step. (A
+        // streamed call was already renamed before its running frame, by
+        // ReasoningOpenRouterGateway::withResolvedToolNames(); this covers
+        // the non-streamed path and resumed calls.)
         foreach ($toolCalls as $toolCall) {
             $tool = $this->findTool($toolCall->name, $tools);
 
@@ -280,8 +283,8 @@ class ToolCallGuardLoop extends TextGenerationLoop
     {
         if ($isFinalStep) {
             // The model still wanted a tool on the loop's last step: the
-            // step budget ran out (the usage row's status says so,
-            // {@see \Saad\AiKit\Usage\Events\TurnUsageRecorded::MAX_STEPS}).
+            // step budget ran out (the usage row's `context.outcome` says
+            // so, {@see \Saad\AiKit\Usage\Events\TurnUsageRecorded::MAX_STEPS}).
             TurnContext::flag('max_steps', true);
 
             return parent::resolvedToolResult($toolCall, $tool, $isFinalStep, $tools, $context);

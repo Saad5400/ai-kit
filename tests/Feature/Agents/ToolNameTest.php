@@ -173,16 +173,24 @@ it('renames a folded call to the tool\'s real name on the result and the stored 
         return Http::response(array_shift($replies));
     });
 
+    $frames = [];
     $result = (new StreamEventMapper)->run(
         (new RenamedApprovalAgent)->forUser((object) ['id' => 7])->stream('look up 4', provider: 'openrouter', model: 'test/model'),
-        fn () => null,
+        function (string $event, array $data) use (&$frames) {
+            if ($event === 'tool') {
+                $frames[] = ($data['status'] ?? '').':'.($data['name'] ?? '');
+            }
+        },
     );
 
     $row = DB::table('agent_conversation_messages')->where('role', 'assistant')->first();
     $steps = json_decode((string) ConversationContent::reveal($row->steps), true);
 
     expect($result->toolResults[0]->name)->toBe('LookupWidget')
-        ->and($steps[0]['tool_calls'][0]['name'])->toBe('LookupWidget');
+        ->and($steps[0]['tool_calls'][0]['name'])->toBe('LookupWidget')
+        // re-QA 3: the running frame carries the resolved name too
+        ->and($result->toolCalls[0]->name)->toBe('LookupWidget')
+        ->and($frames)->toBe(['running:LookupWidget', 'done:LookupWidget']);
 });
 
 it('QA H1: an app ClassifiedTool may declare its own protected actionType()', function () {

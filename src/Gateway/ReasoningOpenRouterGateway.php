@@ -26,6 +26,7 @@ use Laravel\Ai\Streaming\Events\StreamEvent;
 use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolCall as ToolCallEvent;
+use Saad\AiKit\Agents\ToolName;
 use Laravel\Ai\Tools\ToolNameResolver;
 use Saad\AiKit\Catalog\ModelRouting;
 use Saad\AiKit\Replies\ReplyChecks;
@@ -183,9 +184,9 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         if (count($chain) === 1) {
             $this->breaker?->guard($provider->name(), $model);
 
-            return $this->recordingStream($provider->name(), $model, $this->guardedStream(
+            return $this->recordingStream($provider->name(), $model, $this->withResolvedToolNames($this->guardedStream(
                 $invocationId, $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
-            ));
+            ), $tools));
         }
 
         return $this->failingOverStream(
@@ -233,9 +234,9 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
 
                 $called = true;
 
-                $stream = $this->recordingStream($provider->name(), $candidate, $this->guardedStream(
+                $stream = $this->recordingStream($provider->name(), $candidate, $this->withResolvedToolNames($this->guardedStream(
                     $invocationId, $provider, $candidate, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
-                ));
+                ), $tools));
 
                 $stream->current();
             } catch (Throwable $exception) {
@@ -822,6 +823,36 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
      * a throw into this generator (a stop, the mapper refusing to follow a
      * stream past its error) still lands here and propagates.
      */
+    /**
+     * Rename a tool call the model spelled differently (`ReadAttachment`
+     * for `read_attachment`, a pre-0.17 name) to the offered tool's real
+     * name BEFORE its `tool` (running) frame goes out. The event carries
+     * the same ToolCall object the step returns, so the loop, the result,
+     * the `done` frame and the stored step all see the one spelling
+     * ({@see ToolCallGuardLoop::resolveToolCalls()} does the same for the
+     * non-streamed path).
+     *
+     * @param  array<int, mixed>  $tools
+     */
+    protected function withResolvedToolNames(Generator $stream, array $tools): Generator
+    {
+        foreach ($stream as $key => $event) {
+            if ($event instanceof ToolCallEvent) {
+                $tool = ToolName::find($event->toolCall->name, $tools);
+
+                if ($tool !== null && ($name = ToolNameResolver::resolve($tool)) !== $event->toolCall->name) {
+                    TurnContext::flag('tool_name_repaired', $event->toolCall->name.' → '.$name);
+
+                    $event->toolCall->name = $name;
+                }
+            }
+
+            yield $key => $event;
+        }
+
+        return $stream->getReturn();
+    }
+
     protected function recordingStream(string $providerName, string $model, Generator $stream): Generator
     {
         $lastError = null;
