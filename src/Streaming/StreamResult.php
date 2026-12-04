@@ -6,6 +6,7 @@ use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\ToolResult;
 use Laravel\Ai\Streaming\Events\Error;
+use Saad\AiKit\Conversations\ReplyText;
 
 /**
  * What one folded stream produced: the bookkeeping the mapper collects while
@@ -20,8 +21,19 @@ class StreamResult
 
     public ?Error $error = null;
 
-    /** The text actually emitted on the wire, after the transformer pipeline. */
+    /**
+     * The text actually emitted on the wire, after the transformer pipeline —
+     * EVERY step's text, narration included. The reply is {@see answer()}.
+     */
     public string $text = '';
+
+    /**
+     * The wire text split per step (a new entry at each `StreamStart`, i.e.
+     * each model round trip), for {@see answer()}.
+     *
+     * @var list<string>
+     */
+    public array $stepTexts = [];
 
     /** @var list<ToolCall> */
     public array $toolCalls = [];
@@ -37,4 +49,19 @@ class StreamResult
      * A completed turn's id comes from the vendor response as always.
      */
     public ?string $conversationId = null;
+
+    /**
+     * The reply this turn delivers — the last step's wire text, under the
+     * kit's one rule ({@see ReplyText}); the whole {@see $text} when
+     * `ai-kit.chat.reply.final_step_only` is off. Use it for a `done`
+     * payload's message text instead of `$text`.
+     */
+    public function answer(bool $fallbackToWhole = true): string
+    {
+        if (! ReplyText::finalStepOnly() || $this->stepTexts === []) {
+            return $this->text;
+        }
+
+        return ReplyText::fromSteps($this->stepTexts, $fallbackToWhole);
+    }
 }

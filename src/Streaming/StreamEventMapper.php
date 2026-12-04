@@ -11,6 +11,7 @@ use Laravel\Ai\Streaming\Events\Error;
 use Laravel\Ai\Streaming\Events\ReasoningDelta;
 use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\StreamEvent;
+use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolCall;
 use Laravel\Ai\Streaming\Events\ToolResult;
@@ -614,6 +615,9 @@ class StreamEventMapper
             $result->toolResults[] = $event->toolResult;
         } elseif ($event instanceof StreamEnd) {
             $result->usage = $result->usage?->add($event->usage) ?? $event->usage;
+        } elseif ($event instanceof StreamStart) {
+            // A new model round trip: the reply is the LAST step's text.
+            $result->stepTexts[] = '';
         }
     }
 
@@ -635,6 +639,12 @@ class StreamEventMapper
         }
 
         $result->text .= $text;
+
+        if ($result->stepTexts === []) {
+            $result->stepTexts[] = '';
+        }
+
+        $result->stepTexts[array_key_last($result->stepTexts)] .= $text;
 
         $emit('delta', ['text' => $text]);
     }
