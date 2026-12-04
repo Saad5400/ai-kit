@@ -16,7 +16,10 @@ README › Upgrading to v0.17.0.**
   ignore unknown events, so `replace` is safe for them**: `done` then carries the same text as
   `reply`, and the stored assistant `content` is the replaced text. Text transformers (an echo
   guard, a markup-leak filter, a link guard) run on the `replace` text (through copies) and on the
-  retried step's deltas (the live pipeline, flushed at the retry; `RestartsOnRetry` resets state).
+  retried step's text (the live pipeline, flushed at the retry; `RestartsOnRetry` resets state).
+  The retried step is BUFFERED and arrives at once after `StepRetried`; a retry that fails (429,
+  stream error) or comes back blank is dropped and the original answer stands — no `replace` is
+  ever empty, and a turn paused on an approval card never gets one.
 - `done` gains an optional `reply` key (only when `replace` was sent and the app's payload did not
   set it). JS: `ReplaceEvent`, `ReplacePayload`, `DonePayload.reply`; the timeline folds `replace`.
 
@@ -29,8 +32,9 @@ README › Upgrading to v0.17.0.**
 - `Agents\ToolName`, `CanonicalToolName` — snake_case tool names, fold alias for other-case and
   paused calls, ambiguous folds logged with the colliding names.
 - `Replies\ReplyCheck`, `ReplyChecks`, `TurnSoFar`, `AnnouncedActionCheck`, `Gateway\PromiseDetector`
-  — one retry per invocation (`chat.reply_checks`); `Streaming\Events\StepRetried`; flag
-  `reply_retried`.
+  — one retry per invocation (`chat.reply_checks`); `Streaming\Events\StepRetried`; flags
+  `reply_retried`, `reply_retry_dropped`. `Replies\ConfiguresReplyChecks` — an agent's own check
+  list (`[]` turns the checks off for that agent).
 - `StreamEventMapper::rewriteReply()`, `rememberedBy()`; `Streaming\RestartsOnRetry`;
   `EncryptedConversationStore::rewriteReply()`.
 - Client-side failover hop (`gateway.failover.client_side`: enabled, `max_hops` 2, `backoff_ms`
@@ -38,8 +42,12 @@ README › Upgrading to v0.17.0.**
 - `Conversations\ReplaysUserWords`, `UserTurnReplay`, `UserPromptEnvelope::wrap(..., keep:)`,
   `UserPromptEnvelope::replayText()`, `conversations.replay_user_envelopes` (default true).
 - `UsageEvent::record()` for non-agent calls; `Gateway\ConversationTitle` (title row, feature
-  `conversation_title`, `conversations.title_model`); `TurnUsageRecorded::EMPTY`, `MAX_STEPS`,
-  `COMPLETED`.
+  `conversation_title`, `conversations.title_model`); `TurnUsageRecorded::EMPTY`, `MAX_STEPS`
+  (values of the row's `context.outcome`).
+- `ClassifiedTool::ledgerActionType()` — the ledger's action type (an app subclass's own
+  `actionType()` is untouched; QA H1).
+- `UserPromptEnvelope::titleText()` — conversation titles come from the user's words, not a kit
+  envelope's context (the title call and the vendor's fallback titles in the kit store).
 - `ReplyLanguage::forTurn()`, `ownWords()`, `hintFor()`.
 
 **Changed**
@@ -47,12 +55,19 @@ README › Upgrading to v0.17.0.**
   `steps` keep every step's content and tool calls.
 - ClassifiedTool / AskUser default names are snake_case (`tools.canonical_names`, default true);
   an app-declared `name()` wins.
-- Usage rows of completed turns: `empty` / `max_steps` where `ok` was written.
+- Usage rows of completed turns keep `status` `ok` and add `context.outcome` `empty` / `max_steps`.
+- A tool that throws while an approval resumes is a failed tool result through the same expose
+  policy (it used to leak the raw message); control-flow exceptions propagate.
+- The tool-name fold is always on (also with `chat.tool_errors.enabled` false), and a folded call
+  carries the resolved tool's name in frames, results and stored `tool_calls`.
+- A failover hop past a breaker-open model does not back off (no request was made).
 - `GuardedOpenRouterProvider::cheapestTextModel()` falls back to `ai-kit.chat.model`, not
   `anthropic/claude-haiku-4.5`.
-- `ReplyLanguage::detect()` judges the user's own words (code, URLs, quoted lines and spans
-  excluded) and answers Arabic for an Arabic first/last line around pasted Latin text.
-- `conversations.trace_retention_days` default 14 → 90 (DECISIONS #39 — needs the owner's ruling).
+- `ReplyLanguage::detect()` judges the user's own words (code, URLs, quoted lines and spans, and a
+  value after a line ending in ':' excluded); answers Arabic for an Arabic first/last line of at
+  least 3 Arabic words around pasted Latin text (greeting/thanks lines do not count), and for an
+  Arabic sentence with English terms (at least 3 Arabic words, no fewer than Latin ones).
+- `conversations.trace_retention_days` default 14 → 90 (DECISIONS #39, approved by the owner).
 - `WordTimingClient` meters through `UsageEvent::record()` (same row shape).
 
 ## 0.16.0 — 2026-12-03
