@@ -19,68 +19,84 @@ final class ReplyLanguage
     /** Below this many letters a message says nothing about its language. */
     public const MIN_LETTERS = 3;
 
-    /** The share of letters one script needs to count as the message's language. */
-    public const DOMINANCE = 0.55;
-
     /**
-     * Arabic words a line (or a mixed message) needs before it decides the
-     * language: «اشرح هذا السؤال» does, a two-word name or «شكرا» does not.
+     * The share of letters one script needed to count as the message's
+     * language (pre-0.17 rule). Kept for callers; {@see detect()} now
+     * decides by words.
      */
-    public const EDGE_WORDS = 3;
+    public const DOMINANCE = 0.55;
 
     /**
      * 'ar' or 'en' for the language of the user's OWN words, else null.
      *
      * What is not the user's words is removed first: URLs, fenced and inline
-     * code, quoted lines (`> …`) and «quoted» / "quoted" spans, and a line
-     * that follows one ending in ':' (a value the user gives). Then:
-     *  1. Arabic letters dominate the rest → 'ar';
-     *  2. an Arabic sentence with English terms: at least {@see EDGE_WORDS}
-     *     Arabic words and no fewer Arabic words than Latin ones → 'ar';
-     *  3. an Arabic instruction wrapped around pasted Latin text — the FIRST
-     *     or LAST line is Arabic-dominant with at least {@see EDGE_WORDS}
-     *     Arabic words → 'ar' («اشرح هذا السؤال» + an English question pasted
-     *     below it, the S Grade / catodemy failure). Greeting/thanks lines
-     *     do not count as edges;
-     *  4. Latin letters dominate → 'en';
-     *  5. otherwise (mixed, a keystroke, nothing of their own) → null.
+     * code, quoted lines (`> …`), «quoted» / "quoted" / 'quoted' spans, and a
+     * line that follows one ending in ':' (a value the user gives). The rest
+     * splits into pleasantry lines (a greeting or thanks on its own line)
+     * and content. Then:
+     *  1. no content → the pleasantries' script («شكرا» → 'ar');
+     *  2. content with no Latin words → 'ar';
+     *  3. content with no Arabic words → 'en', unless the only Arabic is a
+     *     pleasantry and the English is NOT addressed to the assistant —
+     *     «يعطيك العافية» over a pasted question is an Arabic speaker → 'ar';
+     *  4. both scripts, English not addressed to the assistant (a pasted
+     *     question, technical terms) → 'ar': Arabic the user wrote wins over
+     *     English they pasted («اشرح هذا» + a question, «ممكن تشرح
+     *     polymorphism»);
+     *  5. both scripts, English addressed to the assistant (I / my / please
+     *     / can you / create / rename …) → 'en' when Latin words are at
+     *     least twice the Arabic ones (an Arabic name in an English ask),
+     *     'ar' when Arabic words outnumber Latin ones, otherwise null — when
+     *     unsure the account locale decides ({@see forTurn()}), never a
+     *     confident guess.
+     * Below {@see MIN_LETTERS} letters → null.
      */
     public static function detect(string $text): ?string
     {
         $text = self::withoutValues(self::ownWords($text));
 
-        $share = self::shares($text);
-
-        if ($share === null) {
+        if (self::shares($text) === null) {
             return null;
         }
 
-        if ($share['ar'] >= self::DOMINANCE) {
-            return 'ar';
-        }
+        $content = '';
+        $pleasantries = '';
 
-        // An Arabic sentence carrying English terms («ما الفرق بين int و
-        // Integer … في Java») loses on letters but not on words.
-        [$arabicWords, $latinWords] = self::words($text);
-
-        if ($arabicWords >= self::EDGE_WORDS && $arabicWords >= $latinWords) {
-            return 'ar';
-        }
-
-        $lines = array_values(array_filter(
-            preg_split('/\R+/u', $text) ?: [],
-            fn (string $line): bool => ! self::isPleasantry($line) && self::shares($line) !== null,
-        ));
-
-        if (count($lines) > 1) {
-            foreach ([$lines[0], $lines[count($lines) - 1]] as $line) {
-                if ((self::shares($line)['ar'] ?? 0) >= self::DOMINANCE && self::words($line)[0] >= self::EDGE_WORDS) {
-                    return 'ar';
-                }
+        foreach (preg_split('/\R/u', $text) ?: [] as $line) {
+            if (self::isPleasantry($line)) {
+                $pleasantries .= $line."\n";
+            } else {
+                $content .= $line."\n";
             }
         }
 
-        return $share['en'] >= self::DOMINANCE ? 'en' : null;
+        [$arabic, $latin] = self::words($content);
+
+        if ($arabic === 0 && $latin === 0) {
+            [$arabic, $latin] = self::words($pleasantries);
+
+            return $arabic === 0 && $latin === 0 ? null : ($arabic >= $latin ? 'ar' : 'en');
+        }
+
+        if ($latin === 0) {
+            return 'ar';
+        }
+
+        $addressed = self::addressesAssistant($content);
+
+        if ($arabic === 0) {
+            return ! $addressed && self::words($pleasantries)[0] > 0 ? 'ar' : 'en';
+        }
+
+        if (! $addressed) {
+            return 'ar';
+        }
+
+        if ($latin >= 2 * $arabic) {
+            return 'en';
+        }
+
+        return $arabic > $latin ? 'ar' : null;
     }
 
     /**
@@ -117,6 +133,7 @@ final class ReplyLanguage
             '~https?://\S+~u',            // URLs
             '~^\h*>.*$~mu',               // quoted lines
             '~«[^»]*»|“[^”]*”|"[^"\n]*"~u', // quoted spans
+            "~(?<![\\p{L}\\p{N}])'[^'\\n]+'(?![\\p{L}\\p{N}])~u", // 'quoted' (not an apostrophe)
         ];
 
         foreach ($patterns as $pattern) {
@@ -132,7 +149,7 @@ final class ReplyLanguage
     private static function words(string $text): array
     {
         return [
-            (int) preg_match_all('/\p{Arabic}+/u', $text),
+            (int) preg_match_all('/(?:(?!\p{N})\p{Arabic}\p{M}*)+/u', $text), // words, not ١٠١
             (int) preg_match_all('/\p{Latin}+/u', $text),
         ];
     }
@@ -160,6 +177,18 @@ final class ReplyLanguage
         $rest = implode("\n", $kept);
 
         return self::shares($rest) === null ? $text : $rest;
+    }
+
+    /**
+     * Whether English text talks TO the assistant (first person, a request,
+     * an app action) rather than being a pasted question or a term.
+     */
+    private static function addressesAssistant(string $text): bool
+    {
+        return (bool) preg_match(
+            "/(?<![\\p{L}'])(?:i|i'm|im|i've|i'd|i'll|me|my|we|our|please|pls|plz|thanks|thank|can you|could you|would you|will you|help|add|create|rename|delete|remove|translate|summari[sz]e|update|give me|show me|tell me|send)(?![\\p{L}'])/iu",
+            $text,
+        );
     }
 
     /** A greeting or thanks on a line of its own says nothing about the ask. */

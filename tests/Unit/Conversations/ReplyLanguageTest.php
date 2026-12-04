@@ -55,3 +55,29 @@ it('QA: greetings, thanks, short Arabic values and colon values do not flip an E
     'Arabic ask with English terms' => ['ما الفرق بين int و Integer و double و float و long في Java programming language', 'ar'],
     'Arabic instruction over a paste' => ["اشرح هذا السؤال\nWhat is the time complexity of binary search on a sorted array of n elements?", 'ar'],
 ]);
+
+it('re-QA: Arabic the user wrote wins over pasted English; unsure is null, never a confident en', function (string $text, ?string $expected): void {
+    expect(ReplyLanguage::detect($text))->toBe($expected);
+})->with(function (): array {
+    $q = 'Which of the following is a valid Java identifier? a) 2var b) _var c) var-1 d) none';
+
+    return [
+        'short ask above' => ["اشرح هذا\n{$q}", 'ar'],
+        'solve above' => ["حل السؤال\n{$q}", 'ar'],
+        'one word above' => ["ترجمها\n{$q}", 'ar'],
+        'ask below' => ["{$q}\nاشرح الحل", 'ar'],
+        'dialect ask below' => ["{$q}\nوش الجواب", 'ar'],
+        'pleasantry over a paste' => ["يعطيك العافية\n{$q}", 'ar'],
+        'term in a short ask' => ['ممكن تشرح polymorphism', 'ar'],
+        'dialect with a term' => ['ابي شرح Inheritance', 'ar'],
+        'numbered question' => ["سؤال 3: {$q}", 'ar'],
+        'question after a colon line' => ["عندي سؤال:\n{$q}", 'ar'],
+        'colon inline' => ['طيب: كيف أسوي loop', 'ar'],
+        'english greeting, arabic ask' => ["hi\nما هو الفرق بين int و Integer", 'ar'],
+        'thanks only' => ['شكرا', 'ar'],
+        'quoted arabic in english' => ['Explain the chapter «المتغيرات والثوابت في جافا»', 'en'],
+        'single-quoted arabic in english' => ["in python 'اهلا' is a string? what is len of it", 'en'],
+        'rename value' => ["Rename the course to:\nأساسيات البرمجة بلغة جافا", 'en'],
+        'even split in an english ask' => ['please add الوحدة الأولى', null],
+    ];
+});
