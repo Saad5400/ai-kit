@@ -29,7 +29,7 @@ final class PromiseDetector
     private const ARABIC = [
         // سأبدأ / سأترجم / سأقوم / سألخص … — not سأل(ت|ني…) "asked", not
         // سأكون/سأبقى/سأظل "will be", not سأنتظر / سأترك / سأساعدك "I'll wait / leave / help" (offers)
-        '(?<![\p{L}\p{M}])(?:و|ف)?سأ(?!ل(?:ت|تني|تك|تم|ني|ك|وا|ه)?(?![\p{L}\p{M}])|كون|بقى|ظل|نتظر|ترك|ساعد)\p{Arabic}{2,}',
+        '(?<![\p{L}\p{M}])(?:و|ف)?سأ(?!ل(?:ت|تني|تك|تم|ني|ك|وا|ه)?(?![\p{L}\p{M}])|كون|بقى|ظل|نتظر|ترك|ساعد(?![\p{L}\p{M}]*\s+(?:الآن|الان|حال)))\p{Arabic}{2,}',
         // سوف أ…
         'سوف\s+أ\p{Arabic}+',
         // راح/رح/حـ أسوي (Gulf / Levantine future)
@@ -64,13 +64,15 @@ final class PromiseDetector
         // invitations: write / go ahead / mention / ask / upload
         '(?<![\p{L}\p{M}])(?:و|ف)?(?:إذا|اذا|إن|لو|عندما|عند|بمجرد|متى|بعد|بعدها|عندها|أرسل|ارسل|أرسلي|ارسلي|أرفق|ارفق|أرفقي|ارفقي|ابعث|ابعثي|قل|قولي|أخبرني|اخبرني|حدد|حددي|اكتب|اكتبي|أكتب|أكتبي|تفضل|تفضلي|تفضّل|تفضّلي|اذكر|اذكري|اسأل|اسألي|ارفع|ارفعي)(?![\p{L}\p{M}])',
         '\b(?:if|once|when|whenever|after|as\s+soon\s+as|unless|send|attach|upload|tell\s+me|let\s+me\s+know|confirm|would\s+you|do\s+you|should\s+i|shall\s+i|ask\s+me|feel\s+free|go\s+ahead\s+and\s+(?:ask|type|send))\b',
-        // a hand-off TO a person («سأحوّل سؤالك للأستاذ», «لفريق الدعم», «ردًا
-        // من المدرس»), or
-        // a person who will act («المدرس يرد / سيرد عليك»)
-        '(?<![\p{L}\p{M}])(?:لل|ل|من\s+ال|إلى\s+ال|الى\s+ال)(?:مدرس|مدرّس|مدرسة|أستاذ|استاذ|أستاذة|معلم|معلّم|دكتور|إدارة|ادارة|دعم|فريق)(?![\p{L}\p{M}])',
-        '(?<![\p{L}\p{M}])(?:ال)?(?:مدرس|مدرّس|مدرسة|أستاذ|استاذ|أستاذة|معلم|معلّم|دكتور|إدارة|ادارة|دعم)(?:\(ة\))?\s+(?:سي|ي|راح\s+ي|رح\s+ي)\p{Arabic}+',
-        '\b(?:pass|forward|refer|escalate|hand)\b.*\b(?:teacher|instructor|tutor|professor|support|admin)\b',
-        '\b(?:the|your)\s+(?:teacher|instructor|tutor|professor|support\s+team|admin)\s+(?:will|would|can|should|is\s+going\s+to)\b',
+        // a scheduled or conditional future: when you send / once you / in
+        // the next lecture («لما ترسل», «لين توصل», «المحاضرة القادمة»)
+        '(?<![\p{L}\p{M}])(?:و|ف)?(?:لما|لمّا|لين|لاحق(?:ًا|ا|اً)|بكرة|بكره|غد(?:ًا|ا|اً)|القادم|القادمة|الجاي|الجاية)(?![\p{L}\p{M}])',
+        '\b(?:later|tomorrow|next\s+(?:lecture|class|lesson|session|week|time|chapter))\b',
+        // a person, not a tool, does it — any staff member in the sentence is
+        // a hand-off («سأخبر المدرس الآن», "I'll ask the instructor"); "the
+        // admin account" is a record, not a person
+        '(?<![\p{L}\p{M}])(?:ال|لل|ل|بال|وال|فال)?(?:مدرس|مدرّس|مدرسة|أستاذ|استاذ|أستاذة|استاذة|معلم|معلّم|معلمة|دكتور|دكتورة|إدارة|ادارة|دعم)(?:\(ة\))?(?![\p{L}\p{M}])',
+        '\b(?:teacher|teachers|instructor|tutor|professor|lecturer|support(?:\s+team)?)\b',
     ];
 
     /**
@@ -85,9 +87,10 @@ final class PromiseDetector
 
     /**
      * Neutral tails that look like conditions or time words but are not:
-     * «إن شاء الله», «بإذن الله», «بعد قليل» (shortly), "God willing".
+     * «إن شاء الله», «بإذن الله», «بعد قليل» (shortly), "God willing",
+     * "if you don't mind".
      */
-    private const NEUTRAL = '/(?<![\p{L}\p{M}])(?:إن\s*شاء\s+الله|ان\s*شاء\s+الله|بإذن\s+الله|باذن\s+الله|بعد\s+(?:قليل|لحظات|شوي)|خلال\s+لحظات)(?![\p{L}\p{M}])|\b(?:in\s*sha\s*allah|inshallah|god\s+willing)\b/iu';
+    private const NEUTRAL = '/(?<![\p{L}\p{M}])(?:إن\s*شاء\s+الله|ان\s*شاء\s+الله|بإذن\s+الله|باذن\s+الله|بعد\s+(?:قليل|لحظات|شوي)|خلال\s+لحظات)(?![\p{L}\p{M}])|\b(?:in\s*sha\s*allah|inshallah|god\s+willing|if\s+you\s+don\x27?t\s+mind|if\s+that\x27?s\s+(?:ok|okay|alright))\b/iu';
 
     /**
      * Whether `$text` closes on a promise of imminent action.
@@ -100,9 +103,17 @@ final class PromiseDetector
             return false;
         }
 
-        $sentence = self::closingSentence($text);
+        $sentences = self::sentences($text);
+        $sentence = array_pop($sentences) ?? '';
 
         if ($sentence === '' || preg_match('/[?؟]/u', $sentence) === 1) {
+            return false;
+        }
+
+        // A question just before it: the promise answers the user's
+        // unanswered choice («في أي فرع أنت؟ سأرسل لك رابط مسارك.») — the
+        // model is waiting on the reply, not owing an action.
+        if ($sentences !== [] && preg_match('/[?؟]\s*$/u', end($sentences)) === 1) {
             return false;
         }
 
@@ -154,24 +165,37 @@ final class PromiseDetector
      */
     public static function closingSentence(string $text): string
     {
+        $sentences = self::sentences($text);
+
+        return $sentences === [] ? '' : end($sentences);
+    }
+
+    /**
+     * The text's sentences that carry words, cleaned as
+     * {@see closingSentence()} describes, in order.
+     *
+     * @return list<string>
+     */
+    private static function sentences(string $text): array
+    {
         $text = preg_replace('/[*_`>#]+/u', '', $text) ?? $text;
 
         // A colon ends a sentence too: «سأشرح لك الفكرة: المتغير هو…» closes
-        // on the explanation, not on the announcement before it.
-        // A question mark ends one too, so an earlier question («هل تريد
-        // ملخصًا؟ سأبدأ الترجمة الآن.») does not disqualify the promise after it.
+        // on the explanation, not on the announcement before it. So does a
+        // question mark: a promise after a question is its own sentence.
         $parts = preg_split('/(?<=[.!。؛:?؟])\s+|\n+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $sentences = [];
 
-        for ($i = count($parts) - 1; $i >= 0; $i--) {
+        foreach ($parts as $part) {
             // Keep the sentence's own question mark (it disqualifies it);
             // drop closing punctuation, emoji and symbols.
-            $sentence = trim(preg_replace('/[^\p{L}\p{N}\p{M}?؟\'’\s,،—–-]+$/u', '', trim($parts[$i])) ?? '');
+            $sentence = trim(preg_replace('/[^\p{L}\p{N}\p{M}?؟\'’\s,،—–-]+$/u', '', trim($part)) ?? '');
 
             if (preg_match('/[\p{L}\p{N}]/u', $sentence) === 1) {
-                return $sentence;
+                $sentences[] = $sentence;
             }
         }
 
-        return '';
+        return $sentences;
     }
 }
