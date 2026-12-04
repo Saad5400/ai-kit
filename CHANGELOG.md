@@ -78,7 +78,7 @@ README › Upgrading to v0.17.0.**
 - `PromiseDetector`: a negation counts only in the clause that carries the promise ("Don't worry,
   I'll translate it now." is a promise); «إن شاء الله» / «بإذن الله» / «بعد قليل» / "if you don't
   mind" are neutral; a question just before the promise, a conditional or scheduled future («لما
-  ترسل», "once you", "in the next lecture», «المحاضرة القادمة») and any staff member in the sentence
+  ترسل», "once you", "in the next lecture", «المحاضرة القادمة») and any staff member in the sentence
   (a hand-off: «سأخبر المدرس الآن», "I'll ask the instructor") make it not a promise; «سأنتظر» /
   «سأترك» / «سأساعدك» (without «الآن») are offers.
 - `conversations.trace_retention_days` default 14 → 90 (DECISIONS #39, approved by the owner).
