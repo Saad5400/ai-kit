@@ -1,18 +1,22 @@
 <?php
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Approvals\Decisions;
 use Laravel\Ai\Concerns\RemembersConversations;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
+use Laravel\Ai\Contracts\ConversationStore;
 use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Promptable;
 use Saad\AiKit\Agents\CanonicalToolName;
 use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Approvals\Classified\AskUser;
 use Saad\AiKit\Approvals\Classified\ClassifiedTool;
+use Saad\AiKit\Conversations\ConversationContent;
+use Saad\AiKit\Conversations\EncryptedConversationStore;
 use Saad\AiKit\Streaming\StreamEventMapper;
 use Saad\AiKit\Tests\Support\ClassifiedDeleteTool;
 use Saad\AiKit\Tests\Support\DeleteWidgetTool;
@@ -104,7 +108,8 @@ it('resolves a fold match only when it is unique, logging a collision', function
         && $c['colliding'] === ['DeleteWidget', 'delete_widget'])->once();
 });
 
-it('resumes a call paused under the old name against the renamed tool', function () {
+it('resumes a call paused under the old name against the renamed tool', function (bool $toolErrors) {
+    config()->set('ai-kit.chat.tool_errors.enabled', $toolErrors);
     config()->set('ai.conversations.generate_title', false);
     config()->set('ai-kit.gateway.retry.attempts', 1);
     config()->set('ai-kit.gateway.circuit_breaker.enabled', false);
@@ -142,6 +147,42 @@ it('resumes a call paused under the old name against the renamed tool', function
     expect($result->failed)->toBeFalse()
         ->and(DeleteWidgetTool::$invocations)->toBe(1)
         ->and($result->answer())->toBe('Widget 4 is gone.');
+})->with([
+    'tool errors on' => [true],
+    // QA M4: the fold is not behind the error policy
+    'tool errors off' => [false],
+]);
+
+it('renames a folded call to the tool\'s real name on the result and the stored step', function () {
+    config()->set('ai.conversations.generate_title', false);
+    config()->set('ai-kit.gateway.retry.attempts', 1);
+    config()->set('ai-kit.gateway.circuit_breaker.enabled', false);
+    app()->instance(ConversationStore::class, new EncryptedConversationStore);
+
+    $replies = [
+        OpenRouterSse::body([
+            OpenRouterSse::chunk(['tool_calls' => [['index' => 0, 'id' => 'call_look', 'type' => 'function', 'function' => ['name' => 'lookup_widget', 'arguments' => '{"id":4}']]]], finishReason: 'tool_calls'),
+            OpenRouterSse::usageFrame(['prompt_tokens' => 10, 'completion_tokens' => 5]),
+        ]),
+        OpenRouterSse::body([
+            OpenRouterSse::chunk(['content' => 'Found it.'], finishReason: 'stop'),
+            OpenRouterSse::usageFrame(['prompt_tokens' => 10, 'completion_tokens' => 2]),
+        ]),
+    ];
+    Http::fake(function () use (&$replies) {
+        return Http::response(array_shift($replies));
+    });
+
+    $result = (new StreamEventMapper)->run(
+        (new RenamedApprovalAgent)->forUser((object) ['id' => 7])->stream('look up 4', provider: 'openrouter', model: 'test/model'),
+        fn () => null,
+    );
+
+    $row = DB::table('agent_conversation_messages')->where('role', 'assistant')->first();
+    $steps = json_decode((string) ConversationContent::reveal($row->steps), true);
+
+    expect($result->toolResults[0]->name)->toBe('LookupWidget')
+        ->and($steps[0]['tool_calls'][0]['name'])->toBe('LookupWidget');
 });
 
 it('QA H1: an app ClassifiedTool may declare its own protected actionType()', function () {

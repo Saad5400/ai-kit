@@ -100,6 +100,9 @@ it('vendor gateway sources are unchanged since the fork was rebased', function (
         // toolCallId the loop passes to executeTool(), and ResumeDecisions/
         // ApprovalCards mirror Decision and PendingApproval shapes.
         'Gateway/TextGenerationLoop.php' => 'b77ec93e010dd93965a4e8e2c48bf6dbbc03f880fbe158838434fc6480ea17cf',
+        // ToolCallGuardLoop (0.17.0) wraps executeTool() on the approval
+        // resume path and relies on its catch/rethrow shape.
+        'Gateway/Concerns/InvokesTools.php' => '5dc76a9dce1b3ed2ade2c0f40cded78fa4a8bc9061463f1474f1c3c4907b7abf',
         'Gateway/Concerns/HandlesToolApprovals.php' => '305411bae4a65dca826d71c14c3df0cbc7264ace0439c14381ab9e096c821778',
         'Concerns/InteractsWithApprovals.php' => '43aae01afae1d0662c7afaae3c8e48517b75bb717349991250c9ef5f4298b880',
         'Approvals/Decision.php' => '86911eb064ae9466677e4ac5ec270719718d8175b007d8db3d4cfdfcc15d4948',

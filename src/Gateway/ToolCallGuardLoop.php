@@ -138,6 +138,76 @@ class ToolCallGuardLoop extends TextGenerationLoop
         }
     }
 
+    /** Set while laravel/ai resolves an approval resume's decisions. */
+    private bool $resuming = false;
+
+    /** A control-flow exception a resumed tool threw, re-raised after the vendor swallowed it. */
+    private ?Throwable $controlFlow = null;
+
+    /**
+     * The approval-resume twin of {@see resolvedToolResult()}. Stock runs an
+     * approved call in its own `catch (Throwable)`: the raw exception
+     * message reached the model ("The tool call failed: SQLSTATE… select *
+     * from users where email = …") and a stop / kill switch / budget throw
+     * was swallowed into a tool result. With the guard on, a resumed tool's
+     * failure goes through the same expose policy and `tool_error` flag as
+     * any other step, and control flow is re-raised — no later approved
+     * call runs after it.
+     *
+     * {@inheritdoc}
+     */
+    protected function resolveApprovalResults(array $approval, array $messages, array $tools, ?array $validatedApproval = null, ?RunContext $context = null): array
+    {
+        if (! $this->enabled('handler_exceptions')) {
+            return parent::resolveApprovalResults($approval, $messages, $tools, $validatedApproval, $context);
+        }
+
+        $this->resuming = true;
+        $this->controlFlow = null;
+
+        try {
+            $results = parent::resolveApprovalResults($approval, $messages, $tools, $validatedApproval, $context);
+        } finally {
+            $this->resuming = false;
+        }
+
+        if ($this->controlFlow !== null) {
+            [$exception, $this->controlFlow] = [$this->controlFlow, null];
+
+            throw $exception;
+        }
+
+        return $results;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    protected function executeTool(Tool $tool, array $arguments, ?string $toolCallId = null, ?RunContext $context = null): string
+    {
+        if (! $this->resuming) {
+            return parent::executeTool($tool, $arguments, $toolCallId, $context);
+        }
+
+        if ($this->controlFlow !== null) {
+            throw $this->controlFlow;
+        }
+
+        try {
+            return parent::executeTool($tool, $arguments, $toolCallId, $context);
+        } catch (Throwable $exception) {
+            if ($this->propagates($exception)) {
+                throw $this->controlFlow = $exception;
+            }
+
+            // Stock prefixes "The tool call failed: " to this message.
+            throw new ResumedToolFailed($this->failedToolMessage(
+                new ToolCall((string) $toolCallId, ToolNameResolver::resolve($tool), $arguments),
+                $exception,
+            ));
+        }
+    }
+
     /**
      * The exact name first, then the transition alias: the ONE offered tool
      * whose name folds to the same key ({@see ToolName::find()}) — so a
@@ -149,10 +219,8 @@ class ToolCallGuardLoop extends TextGenerationLoop
      */
     protected function findTool(string $name, array $tools): ?Tool
     {
-        if (! (bool) config('ai-kit.chat.tool_errors.enabled', true)) {
-            return parent::findTool($name, $tools);
-        }
-
+        // Always on — not behind `tool_errors.enabled`: a call paused under
+        // a tool's pre-0.17 name must resume whatever the error policy (QA M4).
         $tool = ToolName::find($name, $tools);
 
         if ($tool !== null && ToolNameResolver::resolve($tool) !== $name) {
@@ -171,6 +239,17 @@ class ToolCallGuardLoop extends TextGenerationLoop
      */
     protected function resolveToolCalls(array $toolCalls, array $tools, bool $isFinalStep): array
     {
+        // A call that resolved through the fold is renamed to the tool's
+        // real name, so its result, its chip and the stored step all carry
+        // one spelling — the one the model will see offered next step.
+        foreach ($toolCalls as $toolCall) {
+            $tool = $this->findTool($toolCall->name, $tools);
+
+            if ($tool !== null) {
+                $toolCall->name = ToolNameResolver::resolve($tool);
+            }
+        }
+
         if (! $this->enabled('unknown_tools')) {
             return parent::resolveToolCalls($toolCalls, $tools, $isFinalStep);
         }
