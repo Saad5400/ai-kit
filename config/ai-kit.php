@@ -941,6 +941,26 @@ return [
             'on_blank_final' => true,
             'instruction' => null,
         ],
+        'reply' => [
+            'final_step_only' => true,
+        ],
+        'tool_errors' => [
+            'enabled' => true,
+            'unknown_tools' => true,
+            'handler_exceptions' => true,
+            'expose' => [
+                InvalidArgumentException::class,
+                DomainException::class,
+                UnexpectedValueException::class,
+            ],
+            'propagate' => [],
+        ],
+        'promise_retry' => [
+            'enabled' => true,
+            'max_chars' => 600,
+            'instruction' => 'قلتَ إنك ستقوم بإجراء الآن لكنك لم تستدعِ أي أداة، فلم يحدث شيء. إمّا أن تستدعي الأداة المناسبة الآن، أو أن تجيب مباشرةً دون أن تَعِد بشيء لم تفعله. '
+                .'You said you would do something now but called no tool, so nothing happened. Either call the right tool now, or answer directly without promising an action you have not taken.',
+        ],
     ],
 
     /*
