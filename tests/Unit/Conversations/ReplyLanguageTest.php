@@ -56,7 +56,7 @@ it('QA: greetings, thanks, short Arabic values and colon values do not flip an E
     'Arabic instruction over a paste' => ["اشرح هذا السؤال\nWhat is the time complexity of binary search on a sorted array of n elements?", 'ar'],
 ]);
 
-it('re-QA: Arabic the user wrote wins over pasted English; unsure is null, never a confident en', function (string $text, ?string $expected): void {
+it('re-QA: Arabic the user wrote wins over pasted English; unsure is null', function (string $text, ?string $expected): void {
     expect(ReplyLanguage::detect($text))->toBe($expected);
 })->with(function (): array {
     $q = 'Which of the following is a valid Java identifier? a) 2var b) _var c) var-1 d) none';
@@ -78,6 +78,47 @@ it('re-QA: Arabic the user wrote wins over pasted English; unsure is null, never
         'quoted arabic in english' => ['Explain the chapter «المتغيرات والثوابت في جافا»', 'en'],
         'single-quoted arabic in english' => ["in python 'اهلا' is a string? what is len of it", 'en'],
         'rename value' => ["Rename the course to:\nأساسيات البرمجة بلغة جافا", 'en'],
-        'even split in an english ask' => ['please add الوحدة الأولى', null],
+        'english ask with an arabic name' => ['please add الوحدة الأولى', 'en'],
+        'even frame split' => ['please اشرح', null],
+    ];
+});
+
+it('re-QA 3: the sentence frame decides; names and terms are neutral; Arabizi is left to the locale', function (string $text, ?string $expected): void {
+    expect(ReplyLanguage::detect($text))->toBe($expected);
+})->with(function (): array {
+    $q = 'Which of the following is a valid Java identifier? a) 2var b) _var c) var-1 d) none';
+
+    return [
+        'chapter name' => ['Explain chapter 3 of البرمجة 1', 'en'],
+        'deadline name' => ['What is the deadline for مشروع البرمجة?', 'en'],
+        'lesson name' => ['Explain the lesson المتغيرات in detail with examples', 'en'],
+        'course name' => ['How many students are enrolled in جافا 1 this term?', 'en'],
+        'topic name' => ['Summarize the lecture about الوراثة', 'en'],
+        'quiz name' => ['Why is my quiz score in هياكل متقطعة zero?', 'en'],
+        'open a course' => ['Open the course أساسيات البرمجة and list its chapters', 'en'],
+        'pure english' => ['Explain polymorphism with an example', 'en'],
+        'english term question' => ['What does static mean in Java?', 'en'],
+        'pure arabic' => ['اشرح لي الوراثة في جافا بمثال', 'ar'],
+        'digits only' => ['١٠١', null],
+        'arabic with digits' => ['كم درجة السؤال ٣؟', 'ar'],
+        'english with an arabic digit' => ['What is question ٣ about?', 'en'],
+        'arabic verb, english term' => ['اشرح loop', 'ar'],
+        'english verb, arabic term' => ['explain الحلقات', 'en'],
+        'what is + arabic term' => ['what is مصفوفة', 'en'],
+        'dialect + english term' => ['وش معنى static', 'ar'],
+        'ok thanks' => ['ok شكرا', 'ar'],
+        'fenced code, arabic ask' => ["```java\npublic static void main(String[] args) {}\n```\nوش الغلط", 'ar'],
+        'fenced code, english ask' => ["```java\npublic static void main(String[] args) {}\n```\nwhat's wrong", 'en'],
+        'raw code, arabic ask' => ["وش الغلط هنا\npublic static void main(String[] args) { System.out.println(\"hi\") }", 'ar'],
+        'english ask, arabic string' => ["what's wrong here\nint x = \"نص\";", 'en'],
+        'arabizi' => ['ana mesh fahem el loop di', null],
+        'arabizi with digits' => ['3ayez sharh el chapter 2', null],
+        'arabizi request' => ['mumkin tshra7 el recursion', null],
+        'arabizi greeting' => ['salam, kifak', null],
+        'english greeting + ask' => ["hi\nexplain recursion", 'en'],
+        'arabic greeting + english ask' => ["السلام عليكم\nexplain recursion please", 'en'],
+        'arabic greeting + english question' => ["السلام عليكم\nwhat is recursion", 'en'],
+        'arabic greeting + pasted mcq' => ["السلام عليكم\n{$q}", 'ar'],
+        'english thanks' => ['thanks', 'en'],
     ];
 });
