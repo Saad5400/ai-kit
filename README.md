@@ -251,7 +251,7 @@ Fixes from the 2026-12 catodemy audit, for every consumer ([`docs/DECISIONS.md`]
 - **Client-side failover** (`gateway.failover.client_side`): a step refused for capacity hops to the catalog fallback under that model's own routing, with backoff, at most `max_hops`.
 - **History replay**: agents on `Conversations\ReplaysUserWords` may replay prior user turns as words + kept evidence (`UserPromptEnvelope::wrap($context, $prompt, keep: [$extraction])`) instead of whole envelopes — default unchanged.
 - **Metering**: completed turns keep `status` `ok` and say `context.outcome` `empty` / `max_steps`; `UsageEvent::record()` meters a non-agent call; the conversation title gets its own `conversation_title` row on `conversations.title_model` / the cheapest model / the chat lane, and is generated from the user's words, not the envelope's context.
-- **Reply language**: `ReplyLanguage::forTurn($prompt, $accountLocale)` judges the user's own words (pasted code and quotes excluded; an Arabic ask around pasted English is Arabic) and falls back to the account locale.
+- **Reply language**: `ReplyLanguage::forTurn($prompt, $accountLocale)` judges the user's own words by their sentence frame (function and request words; names and terms are neutral; pasted code, quotes and multiple-choice options excluded; an Arabic ask around pasted English is Arabic) and falls back to the account locale when the frame is tied or absent (Arabizi).
 
 ## Stopped and failed turns: interrupted usage and spend
 
@@ -526,13 +526,13 @@ Defaults that change behaviour for an app that does nothing:
 - **A capacity-refused step hops** to the catalog fallback (`gateway.failover.client_side.enabled` false).
 - **Usage rows** of completed turns gain `context.outcome` (`empty` / `max_steps`); `status` is still `ok`, so billing and `status` filters are unchanged.
 - **Title generation** is a separate usage row, and with no `ai.providers.openrouter.models.text.cheapest` runs on the chat lane instead of `anthropic/claude-haiku-4.5` — this also applies to `#[UseCheapestModel]` agents.
-- **`ReplyLanguage::detect()`** answers Arabic for an Arabic ask around pasted English and for an Arabic sentence with English terms; ignores quoted spans / quoted lines, greeting/thanks lines and a value after a colon.
+- **`ReplyLanguage::detect()`** decides by sentence frame instead of script share: an English ask with an Arabic name is English, an Arabic ask with English terms (or around pasted English) is Arabic, and ties / Arabizi return null (account locale). Quoted spans, quoted lines, a value after a colon and pasted multiple-choice options are ignored.
 - **A tool that throws while an approval resumes** becomes a failed tool result (named by class unless `tool_errors.expose`), not a leaked raw message. **Control-flow exceptions** (turn cancelled, kill switch, AI unavailable, budget, concurrency) thrown by a resumed tool now **propagate** and end the resume — laravel/ai used to swallow them into a tool result and run the next approved call.
 - **Tool-name fold rename** (always on, also with `chat.tool_errors.enabled` false): a call the model spelled differently from the offered tool (`ReadAttachment` for `read_attachment`, a paused pre-0.17 name) is renamed to the tool's real name before it runs — in the `tool` frames (running and done), `ToolResult->name`, stored `tool_calls` and approval cards.
 - **Reply-check retries are buffered, not streamed**: the retry arrives all at once after `StepRetried` (no progressive deltas); a retry that fails or comes back blank is dropped silently; a retry that only calls tools keeps the streamed text as its lead-in (no `StepRetried`).
 - **The announced-action retry also fires after earlier tool calls**: a final step that closes on a promise is retried even if an earlier step in the turn called a tool.
 - **`rewriteReply()` returning `''`** (or whitespace) is ignored: the streamed reply stands, and no empty `replace` is ever sent or stored.
-- **Conversation titles** of enveloped prompts are the user's words, not `Context for this turn…`.
+- **Conversation titles** of enveloped prompts are the user's words, not `Context for this turn…` — recovered from the last `UserPromptEnvelope::wrap()` in the same job / request, so wrap once per turn.
 - **`conversations.trace_retention_days`** default 14 → 90 (apps that pin it keep their value).
 
 Unchanged: `StreamEventMapper` `transformText` / `onError` / `beforeDone` / `doneUsing` / `runIntoBuffer`; `TurnBuffer` `start` / `append` / `fail` / `isCancelled`; `StreamResult::$text` / `$failed`; the vendor response's `events` / `conversationId` / `text`; `storeAssistantMessage(…, ?Throwable $exception)`; the store stays rebindable. History replay changes only for agents that adopt `ReplaysUserWords`.

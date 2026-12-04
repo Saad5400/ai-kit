@@ -540,19 +540,24 @@ recommendation at decision time.
     `anthropic/claude-haiku-4.5`), writes its own `conversation_title` row, and titles
     from the user's words — the vendor sends `Str::limit($prompt, 500)`, which for a kit
     envelope is mostly context (`UserPromptEnvelope::titleText()`; the kit store cleans
-    the vendor's fallback titles the same way).
+    the vendor's fallback titles the same way). Known limit: the words are recovered
+    from the LAST `wrap()` in the job / request (scoped, cleared between jobs); a caller
+    that wraps twice before the agent stores the conversation gets the second wrap's
+    words, or the raw truncated text. Same-user only; catodemy wraps once per turn.
 
 41. **Reply language from the user's own words — PROPOSED 2026-12-04 from S Grade's
     measured misses (~12 Arabic teachers answered in English; catodemy has the same
     symptom), for the program manager's ruling**. `ReplyLanguage::detect()` ignores
     what the user pasted or quoted (fenced/inline code, URLs, `>` lines, quoted spans, a
-    value after a line ending in ':') and answers Arabic when Arabic letters dominate,
-    and decides by WORDS: Arabic the user wrote wins over English that is not addressed
-    to the assistant (a pasted question around «اشرح هذا», «ممكن تشرح polymorphism»); a
-    greeting/thanks line alone does not outvote an English ask the user wrote ("I have
-    a question…", "Can you…"); an English ask with an Arabic name is English; when the
-    words are evenly split it returns null and the account locale decides — never a
-    confident guess. `ReplyLanguage::forTurn($prompt,
+    value after a line ending in ':', a pasted multiple-choice question's Latin text)
+    and decides by the sentence FRAME, not the script: function words and request words
+    per language count, every other word (a course or record name — catodemy's are
+    Arabic — or a technical term) is neutral. "Explain chapter 3 of البرمجة 1" is
+    English, «اشرح loop» Arabic; a line framed in Arabic beside one framed in English is
+    Arabic (an Arabic ask around a pasted question); a tie, or Latin text with no
+    English frame (Arabizi), is null and the account locale decides — never a confident
+    guess. Known limit: the frame lists are finite; an English line the user pasted
+    BESIDE an Arabic ask they wrote reads as a paste even when it was their own words. `ReplyLanguage::forTurn($prompt,
     $accountLocale)` reduces a kit envelope to the words first and falls back to the
     account locale when the words decide nothing (attachment-only, mixed, a keystroke).
 

@@ -69,16 +69,18 @@ README › Upgrading to v0.17.0.**
 - A failover hop past a breaker-open model does not back off (no request was made).
 - `GuardedOpenRouterProvider::cheapestTextModel()` falls back to `ai-kit.chat.model`, not
   `anthropic/claude-haiku-4.5`.
-- `ReplyLanguage::detect()` judges the user's own words by WORDS (code, URLs, quoted lines,
-  «»/""/'' spans and a value after a line ending in ':' excluded): Arabic the user wrote wins over
-  English that is not addressed to the assistant (a pasted question, technical terms); a
-  greeting/thanks line alone does not outvote an English ask; an English ask with an Arabic name is
-  `en`; when unsure it returns null so the account locale decides.
+- `ReplyLanguage::detect()` decides by the sentence FRAME — function words and request words per
+  language — on the user's own words (code, URLs, quoted lines, «»/""/'' spans, a value after a line
+  ending in ':' and a pasted multiple-choice question's Latin text excluded). Names and terms are
+  neutral: "Explain chapter 3 of البرمجة 1" is `en`, «اشرح loop» is `ar`. A line framed in Arabic
+  next to one framed in English is `ar` (Arabic the user wrote beside a paste). A tie, or Latin text
+  with no English frame (Arabizi), is null — the account locale decides.
 - `PromiseDetector`: a negation counts only in the clause that carries the promise ("Don't worry,
-  I'll translate it now." is a promise); «إن شاء الله» / «بإذن الله» / «بعد قليل» are neutral; an
-  earlier question in the reply does not disqualify a closing promise; hand-offs need a recipient
-  («للأستاذ», "pass it to your teacher"), so "the admin account" is not one; «سأنتظر» / «سأترك» /
-  «سأساعدك» are not promises.
+  I'll translate it now." is a promise); «إن شاء الله» / «بإذن الله» / «بعد قليل» / "if you don't
+  mind" are neutral; a question just before the promise, a conditional or scheduled future («لما
+  ترسل», "once you", "in the next lecture», «المحاضرة القادمة») and any staff member in the sentence
+  (a hand-off: «سأخبر المدرس الآن», "I'll ask the instructor") make it not a promise; «سأنتظر» /
+  «سأترك» / «سأساعدك» (without «الآن») are offers.
 - `conversations.trace_retention_days` default 14 → 90 (DECISIONS #39, approved by the owner).
 - `WordTimingClient` meters through `UsageEvent::record()` (same row shape).
 
