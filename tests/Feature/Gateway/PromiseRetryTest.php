@@ -97,7 +97,7 @@ it('retries a promise once, and the retry\'s tool call runs', function () {
         ->and($result->answer())->toBe('تمت الترجمة ✅')
         ->and(promiseStoredReply())->toBe('تمت الترجمة ✅')
         // metered: one usage row, its context flagged, both requests' cost
-        ->and(UsageEvent::query()->sole()->context)->toMatchArray(['promise_retried' => true]);
+        ->and(UsageEvent::query()->sole()->context)->toMatchArray(['reply_retried' => 'AnnouncedActionCheck']);
 });
 
 it('lets the retry answer instead, and stores the answer without the promise', function () {
@@ -135,7 +135,7 @@ it('does not retry an ordinary answer', function () {
 });
 
 it('does not retry with the switch off', function () {
-    config()->set('ai-kit.chat.promise_retry.enabled', false);
+    config()->set('ai-kit.chat.reply_checks.enabled', false);
     promiseQueue(promiseText('سأبدأ الترجمة الآن.'));
     promiseRun();
 
@@ -143,7 +143,7 @@ it('does not retry with the switch off', function () {
 });
 
 it('does not retry when the agent offers no tools', function () {
-    config()->set('ai-kit.chat.promise_retry.enabled', true);
+    config()->set('ai-kit.chat.reply_checks.enabled', true);
     promiseQueue(promiseText('سأبدأ الترجمة الآن.'));
 
     (new StreamEventMapper)->run(
@@ -165,4 +165,23 @@ it('retries on the non-streamed path too, replacing the promise', function () {
 
     expect($GLOBALS['promiseRequests'])->toHaveCount(2)
         ->and($response->text)->toBe('تحتاج إرفاق الملف أولًا.');
+});
+
+it('spends the retry per invocation, not per process', function () {
+    promiseQueue(
+        OpenRouterSse::completion('سأترجم الملف الآن.'),
+        OpenRouterSse::completion('أرفق الملف أولًا.'),
+        OpenRouterSse::completion('سأترجم الملف الآن.'),
+        OpenRouterSse::completion('أرفق الملف أولًا.'),
+    );
+
+    // two prompts in one process, no TurnContext turn around either
+    foreach ([1, 2] as $_) {
+        $response = (new FragileToolsAgent)->forUser((object) ['id' => 7])
+            ->prompt('ترجم لي هذا الملف', provider: 'openrouter', model: 'test/model');
+
+        expect($response->text)->toBe('أرفق الملف أولًا.');
+    }
+
+    expect($GLOBALS['promiseRequests'])->toHaveCount(4);
 });

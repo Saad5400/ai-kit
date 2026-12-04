@@ -9,6 +9,7 @@ use Laravel\Ai\Messages\AssistantMessage;
 use Laravel\Ai\Messages\ToolResultMessage;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Responses\Data\FinishReason;
+use Saad\AiKit\Replies\ReplyChecks;
 
 /**
  * The decisions behind a guaranteed final answer — pure functions over a
@@ -50,69 +51,25 @@ class StepGuard
     public const BLANK_FINAL = 'blank_final';
 
     /**
-     * Whether this step closed on a promise of action («سأبدأ الترجمة الآن»,
-     * "I'll translate it now") while the turn has called NO tool at all —
-     * though tools were on offer. Such a step ends the turn with nothing
-     * done; the gateway gives it ONE retry with a nudge
-     * (`ai-kit.chat.promise_retry`). Never for a step that called a tool,
-     * paused, returned structured output or was cut off, and never once the
-     * turn has used a tool (its promise may be narration of work in flight).
-     *
-     * @param  array<int, mixed>  $messages  the messages the step was generated from
-     * @param  array<string, mixed>  $config  the `ai-kit.chat.promise_retry` section
+     * Whether this step would END the turn with its text as the reply: no
+     * tool calls, finished `stop`, nothing paused, nothing structured. The
+     * one place the reply checks run ({@see ReplyChecks}).
      */
-    public static function promisedWithoutActing(StepResponse $step, array $messages, bool $offeredTools, array $config): bool
+    public static function endsTurn(StepResponse $step): bool
     {
-        if (! ($config['enabled'] ?? true) || ! $offeredTools) {
-            return false;
-        }
-
-        if ($step->toolCalls !== [] || $step->pendingApprovals !== [] || $step->structured !== null
-            || $step->finishReason !== FinishReason::Stop) {
-            return false;
-        }
-
-        if (static::turnUsedTools($messages)) {
-            return false;
-        }
-
-        return PromiseDetector::announces($step->text, (int) ($config['max_chars'] ?? 600));
+        return $step->toolCalls === []
+            && $step->pendingApprovals === []
+            && $step->structured === null
+            && $step->finishReason === FinishReason::Stop;
     }
 
     /**
-     * Whether any tool call or result exists after the turn's last user
-     * message — i.e. this turn already did some work.
-     *
-     * @param  array<int, mixed>  $messages
-     */
-    public static function turnUsedTools(array $messages): bool
-    {
-        for ($i = count($messages) - 1; $i >= 0; $i--) {
-            $message = $messages[$i];
-
-            if ($message instanceof ToolResultMessage) {
-                return true;
-            }
-
-            if ($message instanceof AssistantMessage && $message->toolCalls->isNotEmpty()) {
-                return true;
-            }
-
-            if ($message instanceof UserMessage) {
-                return false;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Fold a promise retry into the step: the retry REPLACES the promise
+     * Fold a reply-check retry into the step: the retry REPLACES the reply
      * (its text, tool calls and finish reason win; usage is summed — both
      * requests were billed). Only a retry that came back with nothing at
      * all keeps the original text, so the user is never left with less.
      */
-    public static function mergePromiseRetry(StepResponse $first, StepResponse $retry): StepResponse
+    public static function mergeReplyRetry(StepResponse $first, StepResponse $retry): StepResponse
     {
         $merged = static::mergeRetry($first, $retry, keepFirstText: false);
 

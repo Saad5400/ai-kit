@@ -2,15 +2,21 @@
 
 namespace Saad\AiKit\Gateway;
 
+use Closure;
+use Generator;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Gateway\RunContext;
 use Laravel\Ai\Gateway\TextGenerationLoop;
+use Laravel\Ai\Gateway\TextGenerationOptions;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\ToolResult;
+use Laravel\Ai\Responses\TextResponse;
 use Laravel\Ai\Tools\ToolNameResolver;
 use Saad\AiKit\Agents\ToolName;
+use Saad\AiKit\Replies\ReplyChecks;
 use Saad\AiKit\Safety\Exceptions\AiKilledException;
 use Saad\AiKit\Safety\Exceptions\AiUnavailableException;
 use Saad\AiKit\Safety\Exceptions\BudgetExceededException;
@@ -65,6 +71,64 @@ class ToolCallGuardLoop extends TextGenerationLoop
         BudgetExceededException::class,
         TooManyConcurrentTurnsException::class,
     ];
+
+    /**
+     * One agent invocation = one reply-check scope: the "one retry" a turn
+     * gets is spent per invocation, never process-wide (a worker that runs
+     * a hundred prompts without a TurnContext turn must not spend the retry
+     * once and keep it spent). Nested invocations (an agent-as-tool) get
+     * their own scope.
+     *
+     * {@inheritdoc}
+     */
+    public function generate(
+        TextProvider $provider,
+        string $model,
+        ?string $instructions,
+        array $messages = [],
+        array $tools = [],
+        ?array $schema = null,
+        ?TextGenerationOptions $options = null,
+        ?int $timeout = null,
+        ?array $approval = null,
+        ?Closure $recordApprovalResults = null,
+        ?RunContext $context = null,
+    ): TextResponse {
+        ReplyChecks::enterInvocation();
+
+        try {
+            return parent::generate($provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $approval, $recordApprovalResults, $context);
+        } finally {
+            ReplyChecks::leaveInvocation();
+        }
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function stream(
+        string $invocationId,
+        TextProvider $provider,
+        string $model,
+        ?string $instructions,
+        array $messages = [],
+        array $tools = [],
+        ?array $schema = null,
+        ?TextGenerationOptions $options = null,
+        ?int $timeout = null,
+        ?array $approval = null,
+        ?Closure $recordApprovalResults = null,
+        ?array $validatedApproval = null,
+        ?RunContext $context = null,
+    ): Generator {
+        ReplyChecks::enterInvocation();
+
+        try {
+            return yield from parent::stream($invocationId, $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $approval, $recordApprovalResults, $validatedApproval, $context);
+        } finally {
+            ReplyChecks::leaveInvocation();
+        }
+    }
 
     /**
      * The exact name first, then the transition alias: the ONE offered tool

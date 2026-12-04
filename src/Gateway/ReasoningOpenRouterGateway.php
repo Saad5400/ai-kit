@@ -28,6 +28,8 @@ use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolCall as ToolCallEvent;
 use Laravel\Ai\Tools\ToolNameResolver;
 use Saad\AiKit\Catalog\ModelRouting;
+use Saad\AiKit\Replies\ReplyChecks;
+use Saad\AiKit\Replies\TurnSoFar;
 use Saad\AiKit\Streaming\ErrorCode;
 use Saad\AiKit\Streaming\Events\StepRetried;
 use Saad\AiKit\Streaming\TurnCancelledException;
@@ -347,11 +349,11 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             }
         }
 
-        if ($this->promisedWithoutActing($step, $messages, $offeredTools)) {
-            $this->flagPromise($step, $provider, $model, $stepContext);
+        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext)) !== null) {
+            $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
 
-            $step = StepGuard::mergePromiseRetry($step, parent::generateTextStep(
-                $provider, $model, $instructions, $this->promiseRetryMessages($messages, $step), $tools, $schema, $options, $timeout, $stepContext,
+            $step = StepGuard::mergeReplyRetry($step, parent::generateTextStep(
+                $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
             ));
         }
 
@@ -449,26 +451,29 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             }
         }
 
-        // A step that promised an action and called nothing — the turn's
-        // only step so far: ONE re-request in the same step, with a nudge.
-        // The promise already streamed, so a paragraph break separates it
-        // from the retry on the wire; the merged STEP carries the retry
-        // alone, which is what the stored reply and the model's history see.
-        if ($this->promisedWithoutActing($step, $messages, $offeredTools)) {
-            $this->flagPromise($step, $provider, $model, $stepContext);
+        // A step about to end the turn passes the reply checks
+        // (ReplyChecks; shipped: a promise of action with no tool call).
+        // On a nudge: ONE re-request in the same step, the nudge as a
+        // transient user message. The superseded text already streamed, so
+        // a paragraph break separates it from the retry on the wire and
+        // StepRetried tells the mapper the step starts over; the merged STEP
+        // carries the retry alone, which is what the stored reply and the
+        // model's history see.
+        if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext)) !== null) {
+            $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
 
             yield (new TextDelta($this->generateEventId(), $this->generateEventId(), "\n\n", time()))->withInvocationId($invocationId);
-            yield (new StepRetried($this->generateEventId(), 'promise', time()))->withInvocationId($invocationId);
+            yield (new StepRetried($this->generateEventId(), $nudge['check'], time()))->withInvocationId($invocationId);
 
             $retry = yield from $this->withinSameStep(parent::generateStreamStep(
-                $invocationId, $provider, $model, $instructions, $this->promiseRetryMessages($messages, $step), $tools, $schema, $options, $timeout, $stepContext,
+                $invocationId, $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
             ));
 
             if (! $retry instanceof StepResponse) {
                 return $retry;
             }
 
-            $step = StepGuard::mergePromiseRetry($step, $retry);
+            $step = StepGuard::mergeReplyRetry($step, $retry);
         }
 
         $reason = $this->wrapUpReason($step, $messages, $stepContext, $offeredTools);
@@ -642,42 +647,42 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
     }
 
     /**
-     * @param  array<int, mixed>  $messages
-     */
-    protected function promisedWithoutActing(StepResponse $step, array $messages, bool $offeredTools): bool
-    {
-        if ($step instanceof InspectedStepResponse && $step->markupLeaked) {
-            return false;
-        }
-
-        return StepGuard::promisedWithoutActing($step, $messages, $offeredTools, $this->chat['promise_retry'] ?? []);
-    }
-
-    /**
-     * The retry's history: the promise as the assistant's turn, then the
-     * nudge — the same shape as a wrap-up's.
+     * The turn's reply checks for a step that would end it — the first
+     * nudge, with the turn's one retry claimed — or null.
      *
      * @param  array<int, mixed>  $messages
-     * @return array<int, mixed>
+     * @param  array<int, mixed>  $tools
+     * @return array{check: string, nudge: string}|null
      */
-    protected function promiseRetryMessages(array $messages, StepResponse $step): array
+    protected function replyNudge(StepResponse $step, array $messages, array $tools, bool $offeredTools, StepContext $stepContext): ?array
     {
-        $instruction = $this->chat['promise_retry']['instruction'] ?? null;
+        if (($step instanceof InspectedStepResponse && $step->markupLeaked) || ! StepGuard::endsTurn($step)) {
+            return null;
+        }
 
-        return StepGuard::wrapUpMessages($messages, $step, is_string($instruction) && $instruction !== ''
-            ? $instruction
-            : 'You said you would do something but called no tool. Either call the right tool now, or answer without promising an action you have not taken.');
+        $offered = [];
+
+        if ($offeredTools) {
+            foreach ($tools as $tool) {
+                if ($tool instanceof Tool) {
+                    $offered[] = ToolNameResolver::resolve($tool);
+                }
+            }
+        }
+
+        return ReplyChecks::claimNudge($step->text, TurnSoFar::fromMessages($messages, $offered, $stepContext->isFinalStep));
     }
 
-    protected function flagPromise(StepResponse $step, TextProvider $provider, string $model, StepContext $stepContext): void
+    protected function flagReplyRetry(string $check, StepResponse $step, TextProvider $provider, string $model, StepContext $stepContext): void
     {
-        TurnContext::flag('promise_retried', true);
+        TurnContext::flag('reply_retried', $check);
 
-        Log::info('ai-kit: the model promised an action without calling a tool; retrying the step once', [
+        Log::info('ai-kit: a reply check sent the step back once', [
+            'check' => $check,
             'provider' => $provider->name(),
             'model' => $model,
             'step' => $stepContext->stepNumber,
-            'promise' => PromiseDetector::closingSentence($step->text),
+            'reply' => PromiseDetector::closingSentence($step->text),
         ]);
     }
 

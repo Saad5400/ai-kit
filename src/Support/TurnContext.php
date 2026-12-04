@@ -4,6 +4,7 @@ namespace Saad\AiKit\Support;
 
 use Illuminate\Support\Facades\Context;
 use Saad\AiKit\Gateway\SpendCollector;
+use Saad\AiKit\Replies\ReplyChecks;
 use Saad\AiKit\Streaming\TurnRunner;
 use Saad\AiKit\Usage\ActiveRuns;
 
@@ -165,12 +166,16 @@ class TurnContext
             app(ActiveRuns::class)->flush();
         }
 
+        ReplyChecks::reset();
+
         Context::addHidden(static::TURN_ID_KEY, $turnId);
         Context::addHidden(static::TURN_META_KEY, $meta);
     }
 
     public static function endTurn(): void
     {
+        ReplyChecks::reset();
+
         Context::forgetHidden([static::TURN_ID_KEY, static::TURN_META_KEY]);
     }
 

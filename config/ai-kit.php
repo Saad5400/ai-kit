@@ -1,6 +1,7 @@
 <?php
 
 use Saad\AiKit\Gateway\MarkupLeakFilter;
+use Saad\AiKit\Replies\AnnouncedActionCheck;
 
 return [
 
@@ -979,11 +980,16 @@ return [
             ],
             'propagate' => [],
         ],
-        'promise_retry' => [
+        'reply_checks' => [
             'enabled' => true,
-            'max_chars' => 600,
-            'instruction' => 'قلتَ إنك ستقوم بإجراء الآن لكنك لم تستدعِ أي أداة، فلم يحدث شيء. إمّا أن تستدعي الأداة المناسبة الآن، أو أن تجيب مباشرةً دون أن تَعِد بشيء لم تفعله. '
-                .'You said you would do something now but called no tool, so nothing happened. Either call the right tool now, or answer directly without promising an action you have not taken.',
+            'defaults' => [
+                AnnouncedActionCheck::class,
+            ],
+            'announced_action' => [
+                'max_chars' => 600,
+                'instruction' => 'قلتَ إنك ستقوم بإجراء الآن لكنك لم تستدعِ أي أداة، فلم يحدث شيء. إمّا أن تستدعي الأداة المناسبة الآن، أو أن تجيب مباشرةً دون أن تَعِد بشيء لم تفعله. '
+                    .'You said you would do something now but called no tool, so nothing happened. Either call the right tool now, or answer directly without promising an action you have not taken.',
+            ],
         ],
     ],
 
