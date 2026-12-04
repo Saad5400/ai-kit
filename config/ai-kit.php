@@ -190,9 +190,19 @@ return [
     | persist encrypted with short retention); laravel/ai's Approvable
     | pause/resume — the kit's classified approval seam — reconstructs
     | paused turns from these traces, so turning this off also disables
-    | resumable approvals. `trace_retention_days` is the SEPARATE short
-    | window (#7: 7–30d) beyond which `ai-kit:prune-conversations` strips
-    | traces from old rows while the conversation itself lives on.
+    | resumable approvals. `trace_retention_days` is the SEPARATE window
+    | beyond which `ai-kit:prune-conversations` strips traces from old rows
+    | while the conversation itself lives on. 90 days since 0.17.0 (was 14;
+    | DECISIONS.md #39 — a 14-day window left audits of last month's turns
+    | with no tool calls to read). Apps that pin their own value keep it.
+    |
+    | `replay_user_envelopes` (0.17.0) is the default for agents using the
+    | kit's ReplaysUserWords trait: true replays prior user turns exactly as
+    | stored (whole prompt envelopes — today's behaviour); false replays the
+    | user's words plus the blocks the envelope marked to keep (attachment
+    | extractions), dropping per-turn context. Agents on laravel/ai's plain
+    | RemembersConversations are never affected; an agent may override
+    | `replayUserEnvelopes()`.
     |
     | `retention_days` is the idle window `ai-kit:prune-conversations`
     | deletes beyond (the --days option overrides per run). Retention is
@@ -207,7 +217,8 @@ return [
     'conversations' => [
         'encrypt' => true,
         'persist_tool_traces' => true,
-        'trace_retention_days' => 14,
+        'trace_retention_days' => 90,
+        'replay_user_envelopes' => true,
         'retention_days' => null,
     ],
 
