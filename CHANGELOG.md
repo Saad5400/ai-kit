@@ -3,7 +3,7 @@
 Releases are git tags on `main`. Earlier history is recorded per milestone in
 [`docs/PLAN.md`](docs/PLAN.md); this file starts at 0.11.0 and is the log from here on.
 
-## 0.17.0 — unreleased (branch `fix/reply-hygiene`)
+## 0.17.0 — 2026-12-04
 
 Reply hygiene for every consumer (catodemy AI audit 2026-12 §2.2, §2.5, §6; UQUCC and S Grade
 requests). DECISIONS.md #32–#41. **Behaviour changes for apps that do not opt in are listed in
