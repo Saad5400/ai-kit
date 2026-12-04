@@ -94,6 +94,14 @@ class ToolCallGuardLoop extends TextGenerationLoop
         ?Closure $recordApprovalResults = null,
         ?RunContext $context = null,
     ): TextResponse {
+        if (ConversationTitle::isTitleCall($instructions, $tools)) {
+            return ConversationTitle::metered(
+                $provider,
+                ConversationTitle::model($model),
+                fn (string $model): TextResponse => parent::generate($provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $approval, $recordApprovalResults, $context),
+            );
+        }
+
         ReplyChecks::enterInvocation();
 
         try {

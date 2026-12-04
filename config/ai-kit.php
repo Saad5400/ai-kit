@@ -219,6 +219,10 @@ return [
         'persist_tool_traces' => true,
         'trace_retention_days' => 90,
         'replay_user_envelopes' => true,
+        // laravel/ai's conversation-title call (0.17.0): null = the provider's
+        // configured cheapest model, else the chat lane — never the vendor's
+        // hard-coded default. Metered as its own `conversation_title` row.
+        'title_model' => env('AI_KIT_TITLE_MODEL'),
         'retention_days' => null,
     ],
 
