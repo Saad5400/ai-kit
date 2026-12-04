@@ -89,6 +89,19 @@ return [
         // list (502/503/504 + Cloudflare's 520/522/524), which always applies.
         'failover' => [
             'overloaded_statuses' => [500, 529],
+
+            // When the step's request itself is refused (429, overloaded,
+            // connection, an open breaker), re-send it AS the catalog
+            // fallback model, under that model's own routing — up to
+            // `max_hops` fallbacks, sleeping hop × backoff_ms first. Needed
+            // because the request's `provider.max_price` caps every model in
+            // the `models` array, so a cheap primary's cap prices its own
+            // fallbacks out (DECISIONS #32).
+            'client_side' => [
+                'enabled' => true,
+                'max_hops' => 2,
+                'backoff_ms' => 500,
+            ],
         ],
 
         // Enough step failures inside the window open the circuit for the
