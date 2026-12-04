@@ -18,6 +18,7 @@ use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\Data\ToolResult;
 use Laravel\Ai\Storage\DatabaseConversationStore;
 use Laravel\Ai\Storage\StoredMessage;
+use Saad\AiKit\Streaming\StreamEventMapper;
 use Throwable;
 
 /**
@@ -138,6 +139,24 @@ class EncryptedConversationStore extends DatabaseConversationStore
             parent::messageAttributes($messageId, $conversationId, $participantType, $participantId, $now, $attributes),
             (string) ($attributes['role'] ?? 'assistant'),
         );
+    }
+
+    /**
+     * Replace a stored assistant reply's `content` with `$text` (sealed) —
+     * the persistence half of the mapper's `replace` frame
+     * ({@see StreamEventMapper::rewriteReply()}).
+     * Only `content` changes: the row's `steps` keep every step's content
+     * and tool calls exactly as the model produced them (the model's own
+     * history, and any reader of the trace, still see what happened).
+     * A failed row is left as it is. Returns whether a row changed.
+     */
+    public function rewriteReply(string $messageId, string $text): bool
+    {
+        return $this->table($this->messagesTable())
+            ->where('id', $messageId)
+            ->where('role', 'assistant')
+            ->where('status', '!=', MessageStatus::Failed->value)
+            ->update($this->sealed(['content' => $text], 'assistant')) > 0;
     }
 
     /**

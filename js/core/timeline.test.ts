@@ -38,6 +38,21 @@ const play = (events: Array<[string, unknown]>): Segment[] => {
 }
 
 describe('the segment timeline', () => {
+    it('replaces only the final text on `replace`, keeping narration before a tool', () => {
+        const timeline = createTimeline()
+
+        timeline.push('delta', { text: 'Let me check. ' })
+        timeline.push('tool', { id: 't1', name: 'search', status: 'running' })
+        timeline.push('tool', { id: 't1', name: 'search', status: 'done', successful: true })
+        timeline.push('delta', { text: 'I will translate it now.\n\n' })
+        timeline.push('delta', { text: 'Attach the file first.' })
+        timeline.push('replace', { text: 'Attach the file first.' })
+
+        expect(timeline.segments.map((s) => s.type)).toEqual(['text', 'tool', 'text'])
+        expect(timeline.segments[0]).toEqual({ type: 'text', text: 'Let me check. ' })
+        expect(timeline.segments[2]).toEqual({ type: 'text', text: 'Attach the file first.' })
+    })
+
     it('keeps interleaved channels in arrival order', () => {
         const segments = play([
             ['delta', { text: 'Let me check. ' }],

@@ -51,6 +51,26 @@ class StreamResult
     public ?string $conversationId = null;
 
     /**
+     * The reply as rewritten after the stream ({@see StreamEventMapper::rewriteReply()},
+     * or a retried final step) — what {@see answer()} returns once set, and
+     * what the `replace {text}` frame carried. Null: nothing was rewritten.
+     */
+    public ?string $reply = null;
+
+    /**
+     * Whether the gateway re-requested the CURRENT (last) step
+     * ({@see Events\StepRetried}) — its superseded text streamed, so the
+     * mapper sends `replace` with the step's final text.
+     */
+    public bool $finalStepRetried = false;
+
+    /**
+     * The stored assistant message this turn's reply lives in, when the
+     * fold could see the remembering response (null otherwise).
+     */
+    public ?string $assistantMessageId = null;
+
+    /**
      * The reply this turn delivers — the last step's wire text, under the
      * kit's one rule ({@see ReplyText}); the whole {@see $text} when
      * `ai-kit.chat.reply.final_step_only` is off. Use it for a `done`
@@ -58,6 +78,10 @@ class StreamResult
      */
     public function answer(bool $fallbackToWhole = true): string
     {
+        if ($this->reply !== null) {
+            return $this->reply;
+        }
+
         if (! ReplyText::finalStepOnly() || $this->stepTexts === []) {
             return $this->text;
         }
