@@ -113,9 +113,11 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         $chain = $this->failoverChain($model);
         $last = null;
 
+        $called = false;
+
         foreach ($chain as $hop => $candidate) {
             if ($hop > 0) {
-                $this->hopTo($candidate, $model, $hop, $last);
+                $this->hopTo($candidate, $model, $hop, $last, $called);
             }
 
             try {
@@ -123,12 +125,15 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             } catch (Throwable $exception) {
                 if ($this->failsOver($exception, $hop, $chain)) {
                     $last = $exception;
+                    $called = false;
 
                     continue;
                 }
 
                 throw $exception;
             }
+
+            $called = true;
 
             try {
                 $response = $this->guardedTextStep(
@@ -214,13 +219,19 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
     ): Generator {
         $last = null;
 
+        $called = false;
+
         foreach ($chain as $hop => $candidate) {
             if ($hop > 0) {
-                $this->hopTo($candidate, $model, $hop, $last);
+                $this->hopTo($candidate, $model, $hop, $last, $called);
             }
+
+            $called = false;
 
             try {
                 $this->breaker?->guard($provider->name(), $candidate);
+
+                $called = true;
 
                 $stream = $this->recordingStream($provider->name(), $candidate, $this->guardedStream(
                     $invocationId, $provider, $candidate, $instructions, $messages, $tools, $schema, $options, $timeout, $stepContext,
@@ -292,11 +303,13 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             && ! $exception instanceof InsufficientCreditsException;
     }
 
-    protected function hopTo(string $candidate, string $model, int $hop, ?Throwable $after): void
+    protected function hopTo(string $candidate, string $model, int $hop, ?Throwable $after, bool $called = true): void
     {
         $backoff = (int) ($this->config['failover']['client_side']['backoff_ms'] ?? 500);
 
-        if ($backoff > 0) {
+        // Back off only after a real call failed; a hop past a breaker-open
+        // model made no request, so there is nothing to wait out.
+        if ($backoff > 0 && $called) {
             Sleep::for($backoff * $hop)->milliseconds();
         }
 

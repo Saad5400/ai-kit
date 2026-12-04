@@ -65,6 +65,14 @@ class StreamResult
     public bool $finalStepRetried = false;
 
     /**
+     * Whether the turn paused on a tool that needs approval
+     * (a ToolApprovalRequest). Its text is a lead-in to the card, not a
+     * reply, so the mapper runs no rewriters and sends no `replace`; the
+     * resumed turn settles its own reply.
+     */
+    public bool $paused = false;
+
+    /**
      * The stored assistant message this turn's reply lives in, when the
      * fold could see the remembering response (null otherwise).
      */

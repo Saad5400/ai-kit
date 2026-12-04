@@ -136,6 +136,9 @@ it('skips a model whose breaker is open without calling it', function () {
     hopStream(hopGateway(breaker: $breaker));
 
     expect(array_column($GLOBALS['hopBodies'], 'model'))->toBe(['mid/fallback']);
+
+    // QA LOW: the skipped model made no request, so there is no backoff.
+    Sleep::assertNeverSlept();
 });
 
 it('does not hop on insufficient credits, or with client-side failover off', function () {

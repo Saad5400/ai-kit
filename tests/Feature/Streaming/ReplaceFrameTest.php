@@ -12,6 +12,7 @@ use Saad\AiKit\Streaming\StreamResult;
 use Saad\AiKit\Streaming\TextTransformer;
 use Saad\AiKit\Tests\Support\FragileToolsAgent;
 use Saad\AiKit\Tests\Support\OpenRouterSse;
+use Saad\AiKit\Tests\Support\RememberingApprovalAgent;
 
 /**
  * The `replace {text}` frame (0.17.0): the reply is not what streamed — a
@@ -194,4 +195,29 @@ it('persists through a wrapped stream named with rememberedBy', function () {
     });
 
     expect(replaceStored()[0])->toBe('Rewritten.');
+});
+
+it('QA LOW: a turn paused on an approval sends no replace after the card', function () {
+    config()->set('ai-kit.chat.reply_checks.enabled', false);
+
+    $GLOBALS['replaceReplies'][] = Http::response(OpenRouterSse::body([
+        OpenRouterSse::chunk(['content' => 'I will delete widget 4. ']),
+        OpenRouterSse::chunk(['tool_calls' => [['index' => 0, 'id' => 'call_del', 'type' => 'function', 'function' => ['name' => 'DeleteWidget', 'arguments' => '{"id":4}']]]], finishReason: 'tool_calls'),
+        OpenRouterSse::usageFrame(['prompt_tokens' => 10, 'completion_tokens' => 3]),
+    ]));
+
+    $frames = [];
+    $result = (new StreamEventMapper)
+        ->rewriteReply(fn (string $reply) => $reply.'[cited]')
+        ->run(
+            (new RememberingApprovalAgent)->forUser((object) ['id' => 7])
+                ->stream('delete widget 4', provider: 'openrouter', model: 'test/model'),
+            function (string $event, array $data) use (&$frames) {
+                $frames[] = $event;
+            },
+        );
+
+    expect($result->paused)->toBeTrue()
+        ->and($result->reply)->toBeNull()
+        ->and($frames)->not->toContain('replace');
 });

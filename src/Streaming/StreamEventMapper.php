@@ -15,6 +15,7 @@ use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\StreamEvent;
 use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
+use Laravel\Ai\Streaming\Events\ToolApprovalRequest;
 use Laravel\Ai\Streaming\Events\ToolCall;
 use Laravel\Ai\Streaming\Events\ToolResult;
 use Saad\AiKit\Conversations\EncryptedConversationStore;
@@ -600,6 +601,13 @@ class StreamEventMapper
      */
     protected function settleReply(callable $emit, StreamResult $result): void
     {
+        // A paused turn ends on an approval card: what streamed is the
+        // lead-in to it. A `replace` here would land AFTER the card and
+        // rewrite text the user reads as the card's preface.
+        if ($result->paused) {
+            return;
+        }
+
         $streamed = $result->answer();
         $reply = $streamed;
 
@@ -815,6 +823,8 @@ class StreamEventMapper
             }
 
             $result->finalStepRetried = true;
+        } elseif ($event instanceof ToolApprovalRequest) {
+            $result->paused = true;
         }
     }
 
