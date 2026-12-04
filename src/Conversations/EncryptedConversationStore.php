@@ -8,6 +8,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Laravel\Ai\Approvals\PendingApproval;
 use Laravel\Ai\Enums\MessageStatus;
 use Laravel\Ai\Exceptions\ApprovalMismatchException;
@@ -139,6 +140,22 @@ class EncryptedConversationStore extends DatabaseConversationStore
             parent::messageAttributes($messageId, $conversationId, $participantType, $participantId, $now, $attributes),
             (string) ($attributes['role'] ?? 'assistant'),
         );
+    }
+
+    /**
+     * A title laravel/ai cut from a kit envelope (its fallbacks:
+     * `generate_title` off, or the title call failed) is the app's context,
+     * not the conversation: title it from the user's words instead
+     * ({@see UserPromptEnvelope::titleText()}). Any other title is stored
+     * as given.
+     */
+    public function storeConversation(?string $participantType, string|int|null $participantId, string $title, ?string $id = null): string
+    {
+        if (str_starts_with($title, UserPromptEnvelope::HEADER)) {
+            $title = Str::limit(UserPromptEnvelope::titleText($title), 100, preserveWords: true);
+        }
+
+        return parent::storeConversation($participantType, $participantId, $title, $id);
     }
 
     /**

@@ -98,7 +98,7 @@ class ToolCallGuardLoop extends TextGenerationLoop
             return ConversationTitle::metered(
                 $provider,
                 ConversationTitle::model($model),
-                fn (string $model): TextResponse => parent::generate($provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $approval, $recordApprovalResults, $context),
+                fn (string $model): TextResponse => parent::generate($provider, $model, $instructions, ConversationTitle::messages($messages), $tools, $schema, $options, $timeout, $approval, $recordApprovalResults, $context),
             );
         }
 

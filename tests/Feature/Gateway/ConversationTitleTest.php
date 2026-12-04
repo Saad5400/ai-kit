@@ -2,7 +2,11 @@
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Laravel\Ai\Contracts\ConversationStore;
+use Saad\AiKit\Conversations\EncryptedConversationStore;
+use Saad\AiKit\Conversations\UserPromptEnvelope;
 use Saad\AiKit\Gateway\ConversationTitle;
 use Saad\AiKit\Tests\Support\OpenRouterSse;
 use Saad\AiKit\Tests\Support\RememberingPlainAgent;
@@ -23,12 +27,14 @@ beforeEach(function () {
     config()->set('ai.providers.openrouter.models.text.cheapest', null);
 
     $GLOBALS['titleModels'] = [];
+    $GLOBALS['titlePrompts'] = [];
     Http::fake(function ($request) {
         $body = $request->data();
         $isTitle = str_starts_with((string) ($body['messages'][0]['content'] ?? ''), ConversationTitle::INSTRUCTION_PREFIX);
 
         if ($isTitle) {
             $GLOBALS['titleModels'][] = $body['model'] ?? null;
+            $GLOBALS['titlePrompts'][] = $body['messages'][1]['content'] ?? null;
 
             return Http::response(OpenRouterSse::completion('Java Classes Help', usage: ['prompt_tokens' => 30, 'completion_tokens' => 4, 'cost' => 0.0001], id: 'gen-title'));
         }
@@ -64,4 +70,29 @@ it('uses the configured title model, then the configured cheapest model', functi
     (new RememberingPlainAgent)->forUser((object) ['id' => 8])->prompt('hi again', provider: 'openrouter', model: 'turn/model');
 
     expect($GLOBALS['titleModels'])->toBe(['cfg/cheapest', 'cfg/title']);
+});
+
+function longEnvelope(): string
+{
+    return UserPromptEnvelope::wrap([str_repeat('Attachment inventory: lecture-notes.pdf (12 pages). ', 20)], 'help me with java classes');
+}
+
+it('titles from the user\'s words, not the envelope\'s context the vendor truncates to 500 chars', function () {
+    (new RememberingPlainAgent)->forUser((object) ['id' => 7])
+        ->prompt(longEnvelope(), provider: 'openrouter', model: 'turn/model');
+
+    expect(mb_strlen(longEnvelope()))->toBeGreaterThan(500)
+        ->and($GLOBALS['titlePrompts'])->toBe(['help me with java classes']);
+});
+
+it('cleans the vendor\'s fallback title (generate_title off) to the user\'s words in the kit store', function () {
+    config()->set('ai.conversations.generate_title', false);
+    app()->instance(ConversationStore::class, new EncryptedConversationStore);
+
+    (new RememberingPlainAgent)->forUser((object) ['id' => 7])
+        ->prompt(longEnvelope(), provider: 'openrouter', model: 'turn/model');
+
+    expect(DB::table('agent_conversations')->value('title'))->toBe('help me with java classes')
+        ->and(UserPromptEnvelope::titleText('plain words'))->toBe('plain words')
+        ->and(UserPromptEnvelope::titleText(UserPromptEnvelope::HEADER."\n\nctx\n\n".UserPromptEnvelope::SENTINEL.'hello'))->toBe('hello');
 });

@@ -68,6 +68,59 @@ class UserPromptEnvelope
      */
     public static function wrap(array $contextBlocks, string $prompt, ?array $keep = null): string
     {
+        $envelope = self::wrapped($contextBlocks, $prompt, $keep);
+
+        if ($envelope !== $prompt) {
+            self::$lastWrapped = [$envelope, $prompt];
+        }
+
+        return $envelope;
+    }
+
+    /**
+     * The last envelope {@see wrap()} wrote in this process and the words
+     * it wrapped — so {@see titleText()} can recover the words from a COPY
+     * of the envelope that was truncated before the sentinel.
+     *
+     * @var array{0: string, 1: string}|null
+     */
+    private static ?array $lastWrapped = null;
+
+    /**
+     * The user's words for a conversation title. laravel/ai titles a
+     * conversation from `Str::limit($prompt, 500)` (and falls back to
+     * `Str::limit($prompt, 50|100)`), which for an envelope is mostly the
+     * app's context — the sentinel and the words are often cut off. A
+     * text that is not an envelope passes through; a whole envelope gives
+     * its words; a truncated one gives the words of the envelope this
+     * process last wrapped when it is a prefix of it. Otherwise the text
+     * passes through unchanged (nothing better is known).
+     */
+    public static function titleText(string $text): string
+    {
+        if (! str_starts_with($text, self::HEADER)) {
+            return $text;
+        }
+
+        if (strrpos($text, self::SENTINEL) !== false) {
+            return self::displayText($text);
+        }
+
+        $prefix = str_ends_with($text, '...') ? substr($text, 0, -3) : $text;
+
+        if (self::$lastWrapped !== null && str_starts_with(self::$lastWrapped[0], rtrim($prefix))) {
+            return self::$lastWrapped[1];
+        }
+
+        return $text;
+    }
+
+    /**
+     * @param  list<string>  $contextBlocks
+     * @param  list<string>|null  $keep
+     */
+    private static function wrapped(array $contextBlocks, string $prompt, ?array $keep): string
+    {
         $blocks = self::nonBlank($contextBlocks);
 
         if ($keep === null) {

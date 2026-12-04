@@ -4,8 +4,11 @@ namespace Saad\AiKit\Gateway;
 
 use Closure;
 use Illuminate\Container\Container;
+use Illuminate\Support\Str;
 use Laravel\Ai\Contracts\Providers\TextProvider;
+use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Responses\TextResponse;
+use Saad\AiKit\Conversations\UserPromptEnvelope;
 use Saad\AiKit\Usage\UsageEvent;
 use Throwable;
 
@@ -24,7 +27,9 @@ use Throwable;
  *    configured none ({@see GuardedOpenRouterProvider::cheapestTextModel()});
  *  - takes its spend OUT of the turn's collector (the collector is restored
  *    to what it held before the call) and writes it as its own usage row,
- *    feature `conversation_title` ({@see UsageEvent::record()}).
+ *    feature `conversation_title` ({@see UsageEvent::record()});
+ *  - titles from the user's WORDS, not a kit envelope's context
+ *    ({@see UserPromptEnvelope::titleText()}, {@see messages()}).
  */
 final class ConversationTitle
 {
@@ -39,6 +44,26 @@ final class ConversationTitle
     public static function isTitleCall(?string $instructions, array $tools): bool
     {
         return $tools === [] && is_string($instructions) && str_starts_with($instructions, self::INSTRUCTION_PREFIX);
+    }
+
+    /**
+     * The title call's messages with a kit envelope reduced to the user's
+     * words (the vendor sends `Str::limit($prompt, 500)`, mostly context).
+     *
+     * @param  array<int, mixed>  $messages
+     * @return array<int, mixed>
+     */
+    public static function messages(array $messages): array
+    {
+        return array_map(function (mixed $message): mixed {
+            if (! $message instanceof UserMessage || ! is_string($message->content)) {
+                return $message;
+            }
+
+            $words = UserPromptEnvelope::titleText($message->content);
+
+            return $words === $message->content ? $message : new UserMessage(Str::limit($words, 500), $message->attachments);
+        }, $messages);
     }
 
     public static function model(string $fallback): string
