@@ -3,6 +3,58 @@
 Releases are git tags on `main`. Earlier history is recorded per milestone in
 [`docs/PLAN.md`](docs/PLAN.md); this file starts at 0.11.0 and is the log from here on.
 
+## 0.17.0 — unreleased (branch `fix/reply-hygiene`)
+
+Reply hygiene for every consumer (catodemy AI audit 2026-12 §2.2, §2.5, §6; UQUCC and S Grade
+requests). DECISIONS.md #32–#41. **Behaviour changes for apps that do not opt in are listed in
+README › Upgrading to v0.17.0.**
+
+**New wire event (the only one):**
+- **`replace {text}`** — non-terminal, at most once per turn, after the last `delta` and before
+  any `beforeDone` frame and `done`. Means "the reply is this text, not what streamed". Sent when
+  an app's `rewriteReply()` changed the reply or the gateway retried the final step. **Older clients
+  ignore unknown events, so `replace` is safe for them**: `done` then carries the same text as
+  `reply`, and the stored assistant `content` is the replaced text. Text transformers (an echo
+  guard, a markup-leak filter, a link guard) run on the `replace` text (through copies) and on the
+  retried step's deltas (the live pipeline, flushed at the retry; `RestartsOnRetry` resets state).
+- `done` gains an optional `reply` key (only when `replace` was sent and the app's payload did not
+  set it). JS: `ReplaceEvent`, `ReplacePayload`, `DonePayload.reply`; the timeline folds `replace`.
+
+**Added**
+- `Conversations\ReplyText` — the reply is the last step's text; `StreamResult::answer()`,
+  `$stepTexts`, `$reply`, `$finalStepRetried`, `$assistantMessageId`.
+- `Gateway\ToolCallGuardLoop` + `GuardedOpenRouterProvider` — unknown tools and throwing handlers
+  become failed tool results (`chat.tool_errors`); flags `unknown_tool`, `tool_error`,
+  `tool_name_repaired`.
+- `Agents\ToolName`, `CanonicalToolName` — snake_case tool names, fold alias for other-case and
+  paused calls, ambiguous folds logged with the colliding names.
+- `Replies\ReplyCheck`, `ReplyChecks`, `TurnSoFar`, `AnnouncedActionCheck`, `Gateway\PromiseDetector`
+  — one retry per invocation (`chat.reply_checks`); `Streaming\Events\StepRetried`; flag
+  `reply_retried`.
+- `StreamEventMapper::rewriteReply()`, `rememberedBy()`; `Streaming\RestartsOnRetry`;
+  `EncryptedConversationStore::rewriteReply()`.
+- Client-side failover hop (`gateway.failover.client_side`: enabled, `max_hops` 2, `backoff_ms`
+  500); `ModelRouting::fallbacksFor()`.
+- `Conversations\ReplaysUserWords`, `UserTurnReplay`, `UserPromptEnvelope::wrap(..., keep:)`,
+  `UserPromptEnvelope::replayText()`, `conversations.replay_user_envelopes` (default true).
+- `UsageEvent::record()` for non-agent calls; `Gateway\ConversationTitle` (title row, feature
+  `conversation_title`, `conversations.title_model`); `TurnUsageRecorded::EMPTY`, `MAX_STEPS`,
+  `COMPLETED`.
+- `ReplyLanguage::forTurn()`, `ownWords()`, `hintFor()`.
+
+**Changed**
+- Stored assistant `content` = the last step's text (`chat.reply.final_step_only`, default true);
+  `steps` keep every step's content and tool calls.
+- ClassifiedTool / AskUser default names are snake_case (`tools.canonical_names`, default true);
+  an app-declared `name()` wins.
+- Usage rows of completed turns: `empty` / `max_steps` where `ok` was written.
+- `GuardedOpenRouterProvider::cheapestTextModel()` falls back to `ai-kit.chat.model`, not
+  `anthropic/claude-haiku-4.5`.
+- `ReplyLanguage::detect()` judges the user's own words (code, URLs, quoted lines and spans
+  excluded) and answers Arabic for an Arabic first/last line around pasted Latin text.
+- `conversations.trace_retention_days` default 14 → 90 (DECISIONS #39 — needs the owner's ruling).
+- `WordTimingClient` meters through `UsageEvent::record()` (same row shape).
+
 ## 0.16.0 — 2026-12-03
 
 Model refresh (DECISIONS.md #31, ruled 2026-12-03 on a benchmark of real prod cases).

@@ -101,6 +101,8 @@ it('stores, folds and returns only the last step as the reply; the steps keep th
 
     expect(ConversationContent::reveal($row->content))->toBe('حفظت الملاحظة: buy milk.')
         ->and($steps[0]['content'])->toBe('خليني أدور لك… ')
+        // every step keeps its tool calls too (S Grade's thread reader)
+        ->and($steps[0]['tool_calls'][0]['name'] ?? null)->toBe('SaveNote')
         ->and($steps[1]['content'])->toBe('حفظت الملاحظة: buy milk.')
         // The wire is unchanged — the narration still streams (a UI files it
         // as process) — and `$text` still records exactly what went out.
