@@ -19,6 +19,9 @@ class ExplodingApprovalTool implements Approvable, Tool
 
     public static int $calls = 0;
 
+    /** Runs instead of the purge when set (a nested agent run, re-QA 6). */
+    public static ?\Closure $during = null;
+
     public function name(): string
     {
         return 'purge_widget';
@@ -35,6 +38,10 @@ class ExplodingApprovalTool implements Approvable, Tool
 
         if (self::$throws !== null) {
             throw self::$throws;
+        }
+
+        if (self::$during !== null) {
+            return (string) (self::$during)();
         }
 
         return 'purged';

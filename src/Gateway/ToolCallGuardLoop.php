@@ -103,10 +103,12 @@ class ToolCallGuardLoop extends TextGenerationLoop
         }
 
         ReplyChecks::enterInvocation();
+        $outer = $this->enterRun();
 
         try {
             return parent::generate($provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $approval, $recordApprovalResults, $context);
         } finally {
+            $this->leaveRun($outer);
             ReplyChecks::leaveInvocation();
         }
     }
@@ -130,12 +132,40 @@ class ToolCallGuardLoop extends TextGenerationLoop
         ?RunContext $context = null,
     ): Generator {
         ReplyChecks::enterInvocation();
+        $outer = $this->enterRun();
 
         try {
             return yield from parent::stream($invocationId, $provider, $model, $instructions, $messages, $tools, $schema, $options, $timeout, $approval, $recordApprovalResults, $validatedApproval, $context);
         } finally {
+            $this->leaveRun($outer);
             ReplyChecks::leaveInvocation();
         }
+    }
+
+    /**
+     * The loop is one instance per provider, so an agent run nested inside
+     * a resumed tool (a sub-agent on the same provider) would see the outer
+     * run's resume state. Each run starts clean and puts the outer state
+     * back when it ends.
+     *
+     * @return array{0: bool, 1: ?Throwable}
+     */
+    private function enterRun(): array
+    {
+        $outer = [$this->resuming, $this->controlFlow];
+
+        $this->resuming = false;
+        $this->controlFlow = null;
+
+        return $outer;
+    }
+
+    /**
+     * @param  array{0: bool, 1: ?Throwable}  $outer
+     */
+    private function leaveRun(array $outer): void
+    {
+        [$this->resuming, $this->controlFlow] = $outer;
     }
 
     /** Set while laravel/ai resolves an approval resume's decisions. */

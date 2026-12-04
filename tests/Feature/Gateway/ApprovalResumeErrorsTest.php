@@ -8,6 +8,7 @@ use Laravel\Ai\Contracts\ConversationStore;
 use Saad\AiKit\Conversations\EncryptedConversationStore;
 use Saad\AiKit\Safety\Exceptions\BudgetExceededException;
 use Saad\AiKit\Streaming\StreamEventMapper;
+use Saad\AiKit\Tests\Support\FragileToolsAgent;
 use Saad\AiKit\Tests\Support\OpenRouterSse;
 use Saad\AiKit\Tests\Support\Qa\ExplodingAgent;
 use Saad\AiKit\Tests\Support\Qa\ExplodingApprovalTool;
@@ -87,4 +88,33 @@ it('re-raises a control-flow exception a resumed tool throws', function () {
     ExplodingApprovalTool::$throws = new BudgetExceededException(1.0, 1.0, 60);
 
     expect(fn () => resumeApprove($conversation))->toThrow(BudgetExceededException::class);
+});
+
+it('re-QA 6: a nested agent run inside a resumed tool is not treated as a resume', function () {
+    $conversationId = resumePause();
+
+    FragileToolsAgent::$throws = new RuntimeException('nested boom');
+    ExplodingApprovalTool::$during = fn () => (new FragileToolsAgent)
+        ->prompt('find a1', provider: 'openrouter', model: 'test/model')->text;
+
+    $GLOBALS['resumeReplies'][] = OpenRouterSse::completion('', toolCalls: [['id' => 'call_find', 'type' => 'function', 'function' => ['name' => 'FindFile', 'arguments' => '{"id":"a1"}']]]);
+    $GLOBALS['resumeReplies'][] = OpenRouterSse::completion('Could not find it.');
+    $GLOBALS['resumeReplies'][] = OpenRouterSse::body([
+        OpenRouterSse::chunk(['content' => 'Done.'], finishReason: 'stop'),
+        OpenRouterSse::usageFrame(['prompt_tokens' => 10, 'completion_tokens' => 2]),
+    ]);
+
+    try {
+        resumeApprove($conversationId);
+    } finally {
+        ExplodingApprovalTool::$during = null;
+        FragileToolsAgent::$throws = null;
+    }
+
+    // The nested run's failed tool result is its own step's (named by the
+    // real class), not a resume failure.
+    $nested = json_encode($GLOBALS['resumeRequests'][2]['messages'] ?? []);
+
+    expect($nested)->toContain('RuntimeException')
+        ->and($nested)->not->toContain('ResumedToolFailed');
 });
