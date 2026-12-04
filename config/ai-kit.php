@@ -944,6 +944,17 @@ return [
     |
     */
 
+    /*
+    | Tool names: ClassifiedTool and AskUser are called by the snake_case of
+    | their class basename (`Saad\\AiKit\\Agents\\ToolName`), the name every
+    | app's prompts use. false keeps the PascalCase basename. Either way the
+    | step loop resolves a name written in the other case when exactly one
+    | offered tool folds onto it (DECISIONS #33).
+    */
+    'tools' => [
+        'canonical_names' => true,
+    ],
+
     'chat' => [
         'model' => env('AI_KIT_CHAT_MODEL', 'deepseek/deepseek-v4.1-flash-1017'),
         'reasoning_effort' => env('AI_KIT_CHAT_REASONING_EFFORT', 'medium'),

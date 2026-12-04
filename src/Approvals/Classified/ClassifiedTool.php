@@ -10,6 +10,7 @@ use Laravel\Ai\Concerns\InteractsWithApprovals;
 use Laravel\Ai\Contracts\Approvable;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
+use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Approvals\Contracts\Classified;
 use Saad\AiKit\Approvals\Contracts\UndoLedger;
 use Saad\AiKit\Approvals\Undo\UndoRecord;
@@ -95,7 +96,7 @@ abstract class ClassifiedTool implements Approvable, Classified, Tool
         ['replayed' => $replayed, 'result' => $result] = app(WriteExecutions::class)->execute(
             turnId: 'tool:'.$callId,
             sequence: 0,
-            actionType: $this->name(),
+            actionType: $this->actionType(),
             executedBy: $this->executedBy(),
             write: fn (): array => [
                 'output' => (string) $this->perform($request),
@@ -180,9 +181,21 @@ abstract class ClassifiedTool implements Approvable, Classified, Tool
     }
 
     /**
-     * The vendor's tool-name convention (ToolNameResolver honours name()).
+     * The name the model calls this tool by: the fleet's canonical
+     * snake_case ({@see ToolName}), or the PascalCase basename with
+     * `ai-kit.tools.canonical_names` off. ToolNameResolver honours name().
      */
     public function name(): string
+    {
+        return ToolName::canonicalByDefault() ? ToolName::canonical(static::class) : class_basename(static::class);
+    }
+
+    /**
+     * The audit label written on write executions and the undo ledger —
+     * the class basename, deliberately NOT {@see name()}: rows already
+     * written carry it, and the tool's wire name may change.
+     */
+    public function actionType(): string
     {
         return class_basename(static::class);
     }
@@ -221,7 +234,7 @@ abstract class ClassifiedTool implements Approvable, Classified, Tool
     protected function ledgerUndo(Request $request, string $result, ?string $turnId): void
     {
         app(UndoLedger::class)->record(new UndoRecord(
-            actionType: $this->name(),
+            actionType: $this->actionType(),
             undoable: $this->capability()->undoable,
             turnId: $turnId,
             owner: $this->executedBy(),

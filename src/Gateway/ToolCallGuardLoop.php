@@ -9,6 +9,8 @@ use Laravel\Ai\Gateway\RunContext;
 use Laravel\Ai\Gateway\TextGenerationLoop;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\ToolResult;
+use Laravel\Ai\Tools\ToolNameResolver;
+use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Safety\Exceptions\AiKilledException;
 use Saad\AiKit\Safety\Exceptions\AiUnavailableException;
 use Saad\AiKit\Safety\Exceptions\BudgetExceededException;
@@ -63,6 +65,30 @@ class ToolCallGuardLoop extends TextGenerationLoop
         BudgetExceededException::class,
         TooManyConcurrentTurnsException::class,
     ];
+
+    /**
+     * The exact name first, then the transition alias: the ONE offered tool
+     * whose name folds to the same key ({@see ToolName::find()}) — so a
+     * model calling `ReadAttachment` for `read_attachment` (or the reverse),
+     * and a call paused under a tool's old name, resolve. Every lookup the
+     * loop makes (execution, approvals, resume validation) goes through here.
+     *
+     * {@inheritdoc}
+     */
+    protected function findTool(string $name, array $tools): ?Tool
+    {
+        if (! (bool) config('ai-kit.chat.tool_errors.enabled', true)) {
+            return parent::findTool($name, $tools);
+        }
+
+        $tool = ToolName::find($name, $tools);
+
+        if ($tool !== null && ToolNameResolver::resolve($tool) !== $name) {
+            TurnContext::flag('tool_name_repaired', $name.' → '.ToolNameResolver::resolve($tool));
+        }
+
+        return $tool;
+    }
 
     /**
      * Stock throws NoSuchToolException here for an unknown name (unless the
