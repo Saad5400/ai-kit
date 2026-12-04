@@ -23,21 +23,31 @@ final class ReplyLanguage
     public const DOMINANCE = 0.55;
 
     /**
+     * Arabic words a line (or a mixed message) needs before it decides the
+     * language: «اشرح هذا السؤال» does, a two-word name or «شكرا» does not.
+     */
+    public const EDGE_WORDS = 3;
+
+    /**
      * 'ar' or 'en' for the language of the user's OWN words, else null.
      *
      * What is not the user's words is removed first: URLs, fenced and inline
-     * code, quoted lines (`> …`) and «quoted» / "quoted" spans. Then:
+     * code, quoted lines (`> …`) and «quoted» / "quoted" spans, and a line
+     * that follows one ending in ':' (a value the user gives). Then:
      *  1. Arabic letters dominate the rest → 'ar';
-     *  2. an Arabic instruction wrapped around pasted Latin text — the FIRST
-     *     or LAST line (of ≥3 letters) is Arabic-dominant → 'ar'
-     *     («اشرح هذا السؤال» + an English question pasted below it, the
-     *     S Grade / catodemy failure: such turns were answered in English);
-     *  3. Latin letters dominate → 'en';
-     *  4. otherwise (mixed, a keystroke, nothing of their own) → null.
+     *  2. an Arabic sentence with English terms: at least {@see EDGE_WORDS}
+     *     Arabic words and no fewer Arabic words than Latin ones → 'ar';
+     *  3. an Arabic instruction wrapped around pasted Latin text — the FIRST
+     *     or LAST line is Arabic-dominant with at least {@see EDGE_WORDS}
+     *     Arabic words → 'ar' («اشرح هذا السؤال» + an English question pasted
+     *     below it, the S Grade / catodemy failure). Greeting/thanks lines
+     *     do not count as edges;
+     *  4. Latin letters dominate → 'en';
+     *  5. otherwise (mixed, a keystroke, nothing of their own) → null.
      */
     public static function detect(string $text): ?string
     {
-        $text = self::ownWords($text);
+        $text = self::withoutValues(self::ownWords($text));
 
         $share = self::shares($text);
 
@@ -49,14 +59,22 @@ final class ReplyLanguage
             return 'ar';
         }
 
+        // An Arabic sentence carrying English terms («ما الفرق بين int و
+        // Integer … في Java») loses on letters but not on words.
+        [$arabicWords, $latinWords] = self::words($text);
+
+        if ($arabicWords >= self::EDGE_WORDS && $arabicWords >= $latinWords) {
+            return 'ar';
+        }
+
         $lines = array_values(array_filter(
             preg_split('/\R+/u', $text) ?: [],
-            fn (string $line): bool => self::shares($line) !== null,
+            fn (string $line): bool => ! self::isPleasantry($line) && self::shares($line) !== null,
         ));
 
         if (count($lines) > 1) {
             foreach ([$lines[0], $lines[count($lines) - 1]] as $line) {
-                if ((self::shares($line)['ar'] ?? 0) >= self::DOMINANCE) {
+                if ((self::shares($line)['ar'] ?? 0) >= self::DOMINANCE && self::words($line)[0] >= self::EDGE_WORDS) {
                     return 'ar';
                 }
             }
@@ -106,6 +124,51 @@ final class ReplyLanguage
         }
 
         return $text;
+    }
+
+    /**
+     * @return array{0: int, 1: int} Arabic words, Latin words
+     */
+    private static function words(string $text): array
+    {
+        return [
+            (int) preg_match_all('/\p{Arabic}+/u', $text),
+            (int) preg_match_all('/\p{Latin}+/u', $text),
+        ];
+    }
+
+    /**
+     * Drop each line that follows one ending in ':' — the value the user
+     * gives (`Rename the course to:` + an Arabic name), not their ask —
+     * unless nothing would be left.
+     */
+    private static function withoutValues(string $text): string
+    {
+        $kept = [];
+        $previous = '';
+
+        foreach (preg_split('/\R/u', $text) ?: [] as $line) {
+            if (! str_ends_with(rtrim($previous), ':')) {
+                $kept[] = $line;
+            }
+
+            if (trim($line) !== '') {
+                $previous = $line;
+            }
+        }
+
+        $rest = implode("\n", $kept);
+
+        return self::shares($rest) === null ? $text : $rest;
+    }
+
+    /** A greeting or thanks on a line of its own says nothing about the ask. */
+    private static function isPleasantry(string $line): bool
+    {
+        return (bool) preg_match(
+            '/^\W*(?:(?:ال)?سلام(?:\s+عليكم)?(?:\s+ورحمة\s+الله(?:\s+وبركاته)?)?|مرحب[اًا]?|(?:أ|ا)هلا|هلا|صباح\s+الخير|مساء\s+الخير|شكر[اًا]?(?:\s+لك(?:م)?)?|(?:الله\s+)?يعطيك\s+العافية|جزاك(?:م)?\s+الله\s+خير[اًا]?|hi|hello|hey|thanks?(?:\s+you)?|thx)\W*$/iu',
+            trim($line),
+        );
     }
 
     /**

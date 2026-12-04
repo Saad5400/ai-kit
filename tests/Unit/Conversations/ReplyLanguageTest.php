@@ -44,3 +44,14 @@ it('phrases the hint for the detected language and stays silent otherwise', func
         ->and(ReplyLanguage::hint('مين انت؟'))->toContain('reply in Arabic')
         ->and(ReplyLanguage::hint('a'))->toBeNull();
 });
+
+it('QA: greetings, thanks, short Arabic values and colon values do not flip an English ask; Arabic with English terms stays Arabic', function (string $text, ?string $expected): void {
+    expect(ReplyLanguage::detect($text))->toBe($expected);
+})->with([
+    'greeting first' => ["السلام عليكم\nI have a question about recursion, how does the base case work in Java when the method calls itself?", 'en'],
+    'thanks last' => ["Can you explain how the base case works in recursion for factorial in Java please\nشكرا", 'en'],
+    'value after colon' => ["Rename the course to:\nمقدمة في البرمجة", 'en'],
+    'short Arabic value last' => ["Create a new chapter with the title below and add three lessons about loops and conditions\nأساسيات البرمجة", 'en'],
+    'Arabic ask with English terms' => ['ما الفرق بين int و Integer و double و float و long في Java programming language', 'ar'],
+    'Arabic instruction over a paste' => ["اشرح هذا السؤال\nWhat is the time complexity of binary search on a sorted array of n elements?", 'ar'],
+]);
