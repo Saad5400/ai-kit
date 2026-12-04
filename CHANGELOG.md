@@ -19,7 +19,8 @@ README › Upgrading to v0.17.0.**
   retried step's text (the live pipeline, flushed at the retry; `RestartsOnRetry` resets state).
   The retried step is BUFFERED and arrives at once after `StepRetried`; a retry that fails (429,
   stream error) or comes back blank is dropped and the original answer stands — no `replace` is
-  ever empty, and a turn paused on an approval card never gets one.
+  ever empty, and a turn paused on an approval card never gets one. A retry that only calls tools
+  (no text) keeps the streamed text as its lead-in and emits no `StepRetried`.
 - `done` gains an optional `reply` key (only when `replace` was sent and the app's payload did not
   set it). JS: `ReplaceEvent`, `ReplacePayload`, `DonePayload.reply`; the timeline folds `replace`.
 
@@ -47,7 +48,9 @@ README › Upgrading to v0.17.0.**
 - `ClassifiedTool::ledgerActionType()` — the ledger's action type (an app subclass's own
   `actionType()` is untouched; QA H1).
 - `UserPromptEnvelope::titleText()` — conversation titles come from the user's words, not a kit
-  envelope's context (the title call and the vendor's fallback titles in the kit store).
+  envelope's context (the title call and the vendor's fallback titles in the kit store). The words
+  of a truncated envelope are recovered only from the envelope this job / request wrapped (a scoped
+  container instance, cleared by every `wrap()`), and only for laravel/ai's exact cuts.
 - `ReplyLanguage::forTurn()`, `ownWords()`, `hintFor()`.
 
 **Changed**
@@ -59,14 +62,23 @@ README › Upgrading to v0.17.0.**
 - A tool that throws while an approval resumes is a failed tool result through the same expose
   policy (it used to leak the raw message); control-flow exceptions propagate.
 - The tool-name fold is always on (also with `chat.tool_errors.enabled` false), and a folded call
-  carries the resolved tool's name in frames, results and stored `tool_calls`.
+  carries the resolved tool's name in every `tool` frame (renamed before the running frame),
+  results and stored `tool_calls`.
+- An agent run nested inside a resumed tool (a sub-agent on the same provider) runs with its own
+  resume state.
 - A failover hop past a breaker-open model does not back off (no request was made).
 - `GuardedOpenRouterProvider::cheapestTextModel()` falls back to `ai-kit.chat.model`, not
   `anthropic/claude-haiku-4.5`.
-- `ReplyLanguage::detect()` judges the user's own words (code, URLs, quoted lines and spans, and a
-  value after a line ending in ':' excluded); answers Arabic for an Arabic first/last line of at
-  least 3 Arabic words around pasted Latin text (greeting/thanks lines do not count), and for an
-  Arabic sentence with English terms (at least 3 Arabic words, no fewer than Latin ones).
+- `ReplyLanguage::detect()` judges the user's own words by WORDS (code, URLs, quoted lines,
+  «»/""/'' spans and a value after a line ending in ':' excluded): Arabic the user wrote wins over
+  English that is not addressed to the assistant (a pasted question, technical terms); a
+  greeting/thanks line alone does not outvote an English ask; an English ask with an Arabic name is
+  `en`; when unsure it returns null so the account locale decides.
+- `PromiseDetector`: a negation counts only in the clause that carries the promise ("Don't worry,
+  I'll translate it now." is a promise); «إن شاء الله» / «بإذن الله» / «بعد قليل» are neutral; an
+  earlier question in the reply does not disqualify a closing promise; hand-offs need a recipient
+  («للأستاذ», "pass it to your teacher"), so "the admin account" is not one; «سأنتظر» / «سأترك» /
+  «سأساعدك» are not promises.
 - `conversations.trace_retention_days` default 14 → 90 (DECISIONS #39, approved by the owner).
 - `WordTimingClient` meters through `UsageEvent::record()` (same row shape).
 

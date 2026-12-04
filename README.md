@@ -527,7 +527,11 @@ Defaults that change behaviour for an app that does nothing:
 - **Usage rows** of completed turns gain `context.outcome` (`empty` / `max_steps`); `status` is still `ok`, so billing and `status` filters are unchanged.
 - **Title generation** is a separate usage row, and with no `ai.providers.openrouter.models.text.cheapest` runs on the chat lane instead of `anthropic/claude-haiku-4.5` — this also applies to `#[UseCheapestModel]` agents.
 - **`ReplyLanguage::detect()`** answers Arabic for an Arabic ask around pasted English and for an Arabic sentence with English terms; ignores quoted spans / quoted lines, greeting/thanks lines and a value after a colon.
-- **A tool that throws while an approval resumes** becomes a failed tool result (named by class unless `tool_errors.expose`), not a leaked raw message.
+- **A tool that throws while an approval resumes** becomes a failed tool result (named by class unless `tool_errors.expose`), not a leaked raw message. **Control-flow exceptions** (turn cancelled, kill switch, AI unavailable, budget, concurrency) thrown by a resumed tool now **propagate** and end the resume — laravel/ai used to swallow them into a tool result and run the next approved call.
+- **Tool-name fold rename** (always on, also with `chat.tool_errors.enabled` false): a call the model spelled differently from the offered tool (`ReadAttachment` for `read_attachment`, a paused pre-0.17 name) is renamed to the tool's real name before it runs — in the `tool` frames (running and done), `ToolResult->name`, stored `tool_calls` and approval cards.
+- **Reply-check retries are buffered, not streamed**: the retry arrives all at once after `StepRetried` (no progressive deltas); a retry that fails or comes back blank is dropped silently; a retry that only calls tools keeps the streamed text as its lead-in (no `StepRetried`).
+- **The announced-action retry also fires after earlier tool calls**: a final step that closes on a promise is retried even if an earlier step in the turn called a tool.
+- **`rewriteReply()` returning `''`** (or whitespace) is ignored: the streamed reply stands, and no empty `replace` is ever sent or stored.
 - **Conversation titles** of enveloped prompts are the user's words, not `Context for this turn…`.
 - **`conversations.trace_retention_days`** default 14 → 90 (apps that pin it keep their value).
 

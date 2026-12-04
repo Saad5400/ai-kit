@@ -476,13 +476,17 @@ recommendation at decision time.
     retry is buffered: it is yielded at once after `StepRetried` only when it succeeded
     with text; a retry that fails (429, stream error, throw) or comes back blank is
     dropped, the original answer stands, and `reply_retry_dropped` names why (QA M3,
-    H3). The shipped default check, `AnnouncedActionCheck`, fires when the FINAL step's
+    H3). A retry that only calls tools keeps the streamed text as the lead-in of the
+    action it announced (no `StepRetried`), so a turn that then pauses on an approval
+    stores what the user read. The shipped default check, `AnnouncedActionCheck`, fires when the FINAL step's
     closing sentence announces an imminent action while tools were offered — earlier
     tool calls in the turn do not excuse it (QA M1: read the file, then «سأبدأ ترجمة
     الملف.»). Not promises (QA M2): deferrals, questions, negations («لن أ…», "can't"),
-    invitations («اكتب…», «تفضل…», "feel free"), hand-offs to staff («المدرس يرد…»);
-    `…الآن`, «جاري…» and «سيتم…» count only with an action verb / noun / immediacy
-    word; a colon ends a sentence. Default ON (`chat.reply_checks.enabled`)
+    invitations («اكتب…», «تفضل…», "feel free"), hand-offs to staff («للأستاذ», «المدرس
+    يرد…», "pass it to your teacher"), offers («سأنتظر», «سأساعدك»); a negation counts
+    only in the promise's own clause; «إن شاء الله» / «بعد قليل» are neutral; `…الآن`,
+    «جاري…» and «سيتم…» count only with an action verb / noun / immediacy word; a colon
+    and a question mark end a sentence. Default ON (`chat.reply_checks.enabled`)
     because the cost of a false positive is one cheap extra request and a re-worded
     answer, while a false negative is a paying user told "starting now" with nothing
     running. Flag `reply_retried` = the check's name.
@@ -543,9 +547,12 @@ recommendation at decision time.
     symptom), for the program manager's ruling**. `ReplyLanguage::detect()` ignores
     what the user pasted or quoted (fenced/inline code, URLs, `>` lines, quoted spans, a
     value after a line ending in ':') and answers Arabic when Arabic letters dominate,
-    when an Arabic sentence carries English terms (≥3 Arabic words, no fewer than Latin
-    ones), OR when the first or last line is Arabic with ≥3 Arabic words (an Arabic ask
-    around a pasted English question; a greeting or «شكرا» line does not count). `ReplyLanguage::forTurn($prompt,
+    and decides by WORDS: Arabic the user wrote wins over English that is not addressed
+    to the assistant (a pasted question around «اشرح هذا», «ممكن تشرح polymorphism»); a
+    greeting/thanks line alone does not outvote an English ask the user wrote ("I have
+    a question…", "Can you…"); an English ask with an Arabic name is English; when the
+    words are evenly split it returns null and the account locale decides — never a
+    confident guess. `ReplyLanguage::forTurn($prompt,
     $accountLocale)` reduces a kit envelope to the words first and falls back to the
     account locale when the words decide nothing (attachment-only, mixed, a keystroke).
 
