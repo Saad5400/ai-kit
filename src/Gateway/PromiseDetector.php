@@ -28,8 +28,8 @@ final class PromiseDetector
     /** First-person "about to act" openers, Arabic. */
     private const ARABIC = [
         // سأبدأ / سأترجم / سأقوم / سألخص … — not سأل(ت|ني…) "asked", not
-        // سأكون/سأبقى/سأظل "will be"
-        '(?<![\p{L}\p{M}])(?:و|ف)?سأ(?!ل(?:ت|تني|تك|تم|ني|ك|وا|ه)?(?![\p{L}\p{M}])|كون|بقى|ظل)\p{Arabic}{2,}',
+        // سأكون/سأبقى/سأظل "will be", not سأنتظر / سأترك / سأساعدك "I'll wait / leave / help" (offers)
+        '(?<![\p{L}\p{M}])(?:و|ف)?سأ(?!ل(?:ت|تني|تك|تم|ني|ك|وا|ه)?(?![\p{L}\p{M}])|كون|بقى|ظل|نتظر|ترك|ساعد)\p{Arabic}{2,}',
         // سوف أ…
         'سوف\s+أ\p{Arabic}+',
         // راح/رح/حـ أسوي (Gulf / Levantine future)
@@ -54,24 +54,40 @@ final class PromiseDetector
     ];
 
     /**
-     * Words that make the closing sentence NOT a promise the assistant owes:
-     * it waits on the user (a condition, a request, an invitation to ask),
-     * it refuses (a negation), or it hands off to a person (the teacher will
-     * reply — no tool does that).
+     * Words that make the closing sentence NOT a promise the assistant owes,
+     * anywhere in it: it waits on the user (a condition, a request, an
+     * invitation to ask), or it hands off to a person (the teacher will
+     * reply — no tool does that). Whole tokens only.
      */
-    private const DEFERRALS = [
+    private const WAITS = [
         // Arabic: if / when / once / after / as soon as; send / attach / tell me;
         // invitations: write / go ahead / mention / ask / upload
-        '(?<![\p{L}\p{M}])(?:و|ف)?(?:إذا|اذا|إن|لو|عندما|عند|بمجرد|متى|بعد|بعدها|عندها|أرسل|ارسل|أرسلي|ارسلي|أرفق|ارفق|أرفقي|ارفقي|ابعث|ابعثي|قل|قولي|أخبرني|اخبرني|حدد|حددي|اكتب|اكتبي|تفضل|تفضلي|تفضّل|تفضّلي|اذكر|اذكري|اسأل|اسألي|ارفع|ارفعي)(?![\p{L}\p{M}])',
-        '\b(?:if|once|when|whenever|after|as\s+soon\s+as|unless|send|attach|upload|tell\s+me|let\s+me\s+know|confirm|which|would\s+you|do\s+you|should\s+i|shall\s+i|ask\s+me|feel\s+free|go\s+ahead\s+and\s+(?:ask|type|send))\b',
-        // negation: I can't / I won't / not now
-        '(?<![\p{L}\p{M}])لن\s+(?:أ|ا)\p{Arabic}+',
-        '(?<![\p{L}\p{M}])(?:لا\s+(?:أستطيع|استطيع|يمكن|يمكنني|أقدر|اقدر)|ما\s+(?:أقدر|اقدر|أستطيع|اقدر)|ما\s+راح|مب\s+قادر)',
-        "\\b(?:can'?t|cannot|can\\s+not|won'?t|will\\s+not|unable|not\\s+able|don'?t|do\\s+not)\\b",
-        // a hand-off to a person: the teacher / the instructor will reply
-        '(?<![\p{L}\p{M}])(?:ال|لل|بال|وال|فال)?(?:مدرس|مدرّس|مدرسة|أستاذ|استاذ|أستاذة|معلم|معلّم|دكتور|إدارة|ادارة|دعم)(?![\p{L}\p{M}])',
-        '\b(?:teacher|instructor|tutor|professor|support\s+team|admin)\b',
+        '(?<![\p{L}\p{M}])(?:و|ف)?(?:إذا|اذا|إن|لو|عندما|عند|بمجرد|متى|بعد|بعدها|عندها|أرسل|ارسل|أرسلي|ارسلي|أرفق|ارفق|أرفقي|ارفقي|ابعث|ابعثي|قل|قولي|أخبرني|اخبرني|حدد|حددي|اكتب|اكتبي|أكتب|أكتبي|تفضل|تفضلي|تفضّل|تفضّلي|اذكر|اذكري|اسأل|اسألي|ارفع|ارفعي)(?![\p{L}\p{M}])',
+        '\b(?:if|once|when|whenever|after|as\s+soon\s+as|unless|send|attach|upload|tell\s+me|let\s+me\s+know|confirm|would\s+you|do\s+you|should\s+i|shall\s+i|ask\s+me|feel\s+free|go\s+ahead\s+and\s+(?:ask|type|send))\b',
+        // a hand-off TO a person («سأحوّل سؤالك للأستاذ», «لفريق الدعم», «ردًا
+        // من المدرس»), or
+        // a person who will act («المدرس يرد / سيرد عليك»)
+        '(?<![\p{L}\p{M}])(?:لل|ل|من\s+ال|إلى\s+ال|الى\s+ال)(?:مدرس|مدرّس|مدرسة|أستاذ|استاذ|أستاذة|معلم|معلّم|دكتور|إدارة|ادارة|دعم|فريق)(?![\p{L}\p{M}])',
+        '(?<![\p{L}\p{M}])(?:ال)?(?:مدرس|مدرّس|مدرسة|أستاذ|استاذ|أستاذة|معلم|معلّم|دكتور|إدارة|ادارة|دعم)(?:\(ة\))?\s+(?:سي|ي|راح\s+ي|رح\s+ي)\p{Arabic}+',
+        '\b(?:pass|forward|refer|escalate|hand)\b.*\b(?:teacher|instructor|tutor|professor|support|admin)\b',
+        '\b(?:the|your)\s+(?:teacher|instructor|tutor|professor|support\s+team|admin)\s+(?:will|would|can|should|is\s+going\s+to)\b',
     ];
+
+    /**
+     * A refusal — only in the clause that carries the promise: «لن أحذف»,
+     * "I can't", but NOT "Don't worry, I'll translate it now.".
+     */
+    private const NEGATIONS = [
+        '(?<![\p{L}\p{M}])لن\s+(?:أ|ا)\p{Arabic}+',
+        '(?<![\p{L}\p{M}])(?:لا\s+(?:أستطيع|استطيع|يمكن|يمكنني|أقدر|اقدر)|ما\s+(?:أقدر|اقدر|أستطيع)|ما\s+راح|مب\s+قادر)',
+        "\\b(?:can'?t|cannot|can\\s+not|won'?t|will\\s+not|unable|not\\s+able|don'?t|do\\s+not)\\b",
+    ];
+
+    /**
+     * Neutral tails that look like conditions or time words but are not:
+     * «إن شاء الله», «بإذن الله», «بعد قليل» (shortly), "God willing".
+     */
+    private const NEUTRAL = '/(?<![\p{L}\p{M}])(?:إن\s*شاء\s+الله|ان\s*شاء\s+الله|بإذن\s+الله|باذن\s+الله|بعد\s+(?:قليل|لحظات|شوي)|خلال\s+لحظات)(?![\p{L}\p{M}])|\b(?:in\s*sha\s*allah|inshallah|god\s+willing)\b/iu';
 
     /**
      * Whether `$text` closes on a promise of imminent action.
@@ -91,15 +107,39 @@ final class PromiseDetector
         }
 
         $lower = mb_strtolower($sentence);
+        $neutral = preg_replace(self::NEUTRAL, ' ', $lower) ?? $lower;
 
-        foreach (self::DEFERRALS as $pattern) {
-            if (preg_match('/'.$pattern.'/iu', $lower) === 1) {
+        foreach (self::WAITS as $pattern) {
+            if (preg_match('/'.$pattern.'/iu', $neutral) === 1) {
                 return false;
             }
         }
 
+        // The promise must sit in a clause that does not refuse it.
+        foreach (preg_split('/\s*[,،]\s*|\s+[—–]\s+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $clause) {
+            if (self::promises($clause) && ! self::refuses($clause)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function promises(string $clause): bool
+    {
         foreach ([...self::ARABIC, ...self::ENGLISH] as $pattern) {
-            if (preg_match('/'.$pattern.'/iu', $lower) === 1) {
+            if (preg_match('/'.$pattern.'/iu', $clause) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function refuses(string $clause): bool
+    {
+        foreach (self::NEGATIONS as $pattern) {
+            if (preg_match('/'.$pattern.'/iu', $clause) === 1) {
                 return true;
             }
         }
@@ -118,7 +158,9 @@ final class PromiseDetector
 
         // A colon ends a sentence too: «سأشرح لك الفكرة: المتغير هو…» closes
         // on the explanation, not on the announcement before it.
-        $parts = preg_split('/(?<=[.!。؛:])\s+|\n+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        // A question mark ends one too, so an earlier question («هل تريد
+        // ملخصًا؟ سأبدأ الترجمة الآن.») does not disqualify the promise after it.
+        $parts = preg_split('/(?<=[.!。؛:?؟])\s+|\n+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         for ($i = count($parts) - 1; $i >= 0; $i--) {
             // Keep the sentence's own question mark (it disqualifies it);

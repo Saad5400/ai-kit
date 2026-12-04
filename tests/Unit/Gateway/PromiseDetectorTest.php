@@ -86,3 +86,28 @@ it('ignores replies longer than the cap', function () {
     expect(PromiseDetector::announces($long, maxChars: 600))->toBeFalse()
         ->and(PromiseDetector::announces($long, maxChars: 0))->toBeTrue();
 });
+
+it('re-QA: judges the promise clause, not the whole sentence', function (string $text, bool $expected) {
+    expect(PromiseDetector::announces($text))->toBe($expected);
+})->with([
+    'neutral God-willing tail' => ['سأترجم الملف الآن إن شاء الله.', true],
+    'neutral by-God tail' => ['سأبدأ الترجمة الآن بإذن الله.', true],
+    'shortly is not a condition' => ['حاضر، سأبدأ الترجمة بعد قليل.', true],
+    'earlier arabic question' => ['هل تريد ملخصًا؟ سأبدأ الترجمة الآن.', true],
+    'earlier english question' => ["Want a summary too? I'll translate it now.", true],
+    'negation in another clause' => ["Don't worry, I'll translate it now.", true],
+    'relative clause' => ["I'll translate the file, which has 12 pages, now.", true],
+    'admin is a noun, not a hand-off' => ["I'll create the admin account now.", true],
+    'arabic reassurance first' => ['لا تشيل هم، سأترجمه لك الآن.', true],
+    'refusal' => ["I won't delete it.", false],
+    'arabic refusal' => ['لن أحذف أي شيء.', false],
+    'wait (ar)' => ['سأنتظر ردك.', false],
+    'wait (en)' => ["I'll wait for your reply.", false],
+    'hand-off to support' => ['سأرفع طلبك لفريق الدعم.', false],
+    'hand-off to the teacher' => ['سأحوّل سؤالك للأستاذ وسيرد عليك.', false],
+    'english hand-off' => ["I'll pass this to your teacher.", false],
+    'condition in another clause' => ['إذا أردت، سأترجم الملف.', false],
+    'invitation in another clause' => ["Feel free to ask if anything is unclear, I'll explain.", false],
+    'write-in invitation with a tail' => ['أكتب استفسارك وسأجيبك إن شاء الله.', false],
+    'offer to help' => ['وسأساعدك بأفضل صورة ممكنة.', false],
+]);
