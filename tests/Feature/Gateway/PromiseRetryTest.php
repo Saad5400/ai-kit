@@ -3,11 +3,14 @@
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Laravel\Ai\Contracts\ConversationStore;
 use Saad\AiKit\Conversations\ConversationContent;
+use Saad\AiKit\Conversations\EncryptedConversationStore;
 use Saad\AiKit\Replies\ConfiguresReplyChecks;
 use Saad\AiKit\Streaming\StreamEventMapper;
 use Saad\AiKit\Tests\Support\FragileToolsAgent;
 use Saad\AiKit\Tests\Support\OpenRouterSse;
+use Saad\AiKit\Tests\Support\RememberingApprovalAgent;
 use Saad\AiKit\Tests\Support\RememberingPlainAgent;
 use Saad\AiKit\Usage\UsageEvent;
 
@@ -277,4 +280,35 @@ it('QA M3: a throwing non-streamed retry keeps the original answer', function ()
         ->prompt('ترجم لي هذا الملف', provider: 'openrouter', model: 'test/model');
 
     expect($response->text)->toBe('سأترجم الملف إلى العربية الآن.');
+});
+
+it('re-QA 5: a retry that only calls a gated tool keeps the visible promise as the paused turn\'s lead-in', function () {
+    app()->instance(ConversationStore::class, new EncryptedConversationStore);
+
+    promiseQueue(
+        promiseText('I will delete widget 4 now.'),
+        OpenRouterSse::body([
+            OpenRouterSse::chunk(['tool_calls' => [['index' => 0, 'id' => 'call_del', 'type' => 'function', 'function' => ['name' => 'DeleteWidget', 'arguments' => '{"id":4}']]]], finishReason: 'tool_calls'),
+            OpenRouterSse::usageFrame(['prompt_tokens' => 10, 'completion_tokens' => 3, 'cost' => 0.001]),
+        ]),
+    );
+
+    $frames = [];
+    $wire = '';
+    $result = (new StreamEventMapper)->run(
+        (new RememberingApprovalAgent)->forUser((object) ['id' => 7])
+            ->stream('delete widget 4', provider: 'openrouter', model: 'test/model'),
+        function (string $event, array $data) use (&$frames, &$wire) {
+            $frames[] = $event;
+            $wire .= $event === 'delta' ? $data['text'] : '';
+        },
+    );
+
+    $row = DB::table('agent_conversation_messages')->where('role', 'assistant')->sole();
+
+    expect($GLOBALS['promiseRequests'])->toHaveCount(2)
+        ->and($result->paused)->toBeTrue()
+        ->and($wire)->toBe('I will delete widget 4 now.')
+        ->and($frames)->not->toContain('replace')
+        ->and(ConversationContent::reveal($row->content))->toBe('I will delete widget 4 now.');
 });

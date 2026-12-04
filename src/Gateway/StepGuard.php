@@ -64,12 +64,6 @@ class StepGuard
     }
 
     /**
-     * Fold a reply-check retry into the step: the retry REPLACES the reply
-     * (its text, tool calls and finish reason win; usage is summed — both
-     * requests were billed). Only a retry that came back with nothing at
-     * all keeps the original text, so the user is never left with less.
-     */
-    /**
      * A step with no text, no tool calls and nothing paused.
      */
     public static function isBlank(StepResponse $step): bool
@@ -77,11 +71,19 @@ class StepGuard
         return trim($step->text) === '' && $step->toolCalls === [] && $step->pendingApprovals === [];
     }
 
+    /**
+     * Fold a reply-check retry into the step: the retry REPLACES the reply
+     * (its text, tool calls and finish reason win; usage is summed — both
+     * requests were billed). A retry with no text keeps the original text.
+     */
     public static function mergeReplyRetry(StepResponse $first, StepResponse $retry): StepResponse
     {
         $merged = static::mergeRetry($first, $retry, keepFirstText: false);
 
-        if (trim($retry->text) === '' && $retry->toolCalls === []) {
+        // A retry with no words keeps the first text: a blank one is dropped
+        // before it gets here, and one that only calls tools turns the
+        // promise into the lead-in of the action it announced.
+        if (trim($retry->text) === '') {
             $merged->text = $first->text;
         }
 

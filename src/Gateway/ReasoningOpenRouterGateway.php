@@ -26,8 +26,8 @@ use Laravel\Ai\Streaming\Events\StreamEvent;
 use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolCall as ToolCallEvent;
-use Saad\AiKit\Agents\ToolName;
 use Laravel\Ai\Tools\ToolNameResolver;
+use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Catalog\ModelRouting;
 use Saad\AiKit\Replies\ReplyChecks;
 use Saad\AiKit\Replies\TurnSoFar;
@@ -492,9 +492,16 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
                 $invocationId, $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
             ));
 
-            if ($retry !== null) {
+            // A retry that ACTS without words (tool calls, no text) keeps the
+            // streamed text as its lead-in: no StepRetried, so the wire, a
+            // paused turn's stored content and the step all keep what the
+            // user already read ({@see StepGuard::mergeReplyRetry()}).
+            if ($retry !== null && trim($retry->text) !== '') {
                 yield (new TextDelta($this->generateEventId(), $this->generateEventId(), "\n\n", time()))->withInvocationId($invocationId);
                 yield (new StepRetried($this->generateEventId(), $nudge['check'], time()))->withInvocationId($invocationId);
+            }
+
+            if ($retry !== null) {
 
                 foreach ($events as $event) {
                     yield $event;
