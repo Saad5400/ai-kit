@@ -96,7 +96,7 @@ abstract class ClassifiedTool implements Approvable, Classified, Tool
         ['replayed' => $replayed, 'result' => $result] = app(WriteExecutions::class)->execute(
             turnId: 'tool:'.$callId,
             sequence: 0,
-            actionType: $this->actionType(),
+            actionType: $this->ledgerActionType(),
             executedBy: $this->executedBy(),
             write: fn (): array => [
                 'output' => (string) $this->perform($request),
@@ -192,12 +192,20 @@ abstract class ClassifiedTool implements Approvable, Classified, Tool
 
     /**
      * The audit label written on write executions and the undo ledger —
-     * the class basename, deliberately NOT {@see name()}: rows already
-     * written carry it, and the tool's wire name may change.
+     * exactly what it was before 0.17.0: the app's own {@see name()} when
+     * the tool declares one, else the class basename (NOT the new
+     * snake_case wire name — rows already written carry the basename).
+     *
+     * Deliberately NOT called `actionType()`: apps declare their own
+     * `actionType()` on ClassifiedTool subclasses (catodemy's WriteTool,
+     * protected, returning an enum), and a public kit method of that name
+     * is a fatal signature clash.
      */
-    public function actionType(): string
+    public function ledgerActionType(): string
     {
-        return class_basename(static::class);
+        $declared = (new \ReflectionMethod($this, 'name'))->getDeclaringClass()->getName();
+
+        return $declared !== self::class ? $this->name() : class_basename(static::class);
     }
 
     /**
@@ -234,7 +242,7 @@ abstract class ClassifiedTool implements Approvable, Classified, Tool
     protected function ledgerUndo(Request $request, string $result, ?string $turnId): void
     {
         app(UndoLedger::class)->record(new UndoRecord(
-            actionType: $this->actionType(),
+            actionType: $this->ledgerActionType(),
             undoable: $this->capability()->undoable,
             turnId: $turnId,
             owner: $this->executedBy(),

@@ -74,7 +74,7 @@ class RecordInterruptedUsage
 
         $exists = UsageEvent::query()
             ->where('invocation_id', $invocationId)
-            ->whereIn('status', [...TurnUsageRecorded::COMPLETED, TurnUsageRecorded::STOPPED, TurnUsageRecorded::FAILED])
+            ->whereIn('status', ['ok', 'paused', TurnUsageRecorded::STOPPED, TurnUsageRecorded::FAILED])
             ->exists();
 
         if ($exists) {

@@ -12,11 +12,13 @@ use Laravel\Ai\Promptable;
 use Saad\AiKit\Agents\CanonicalToolName;
 use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Approvals\Classified\AskUser;
+use Saad\AiKit\Approvals\Classified\ClassifiedTool;
 use Saad\AiKit\Streaming\StreamEventMapper;
 use Saad\AiKit\Tests\Support\ClassifiedDeleteTool;
 use Saad\AiKit\Tests\Support\DeleteWidgetTool;
 use Saad\AiKit\Tests\Support\LookupWidgetTool;
 use Saad\AiKit\Tests\Support\OpenRouterSse;
+use Saad\AiKit\Tests\Support\Qa\AppWriteTool;
 
 /**
  * One naming rule for the fleet (audit 2026-12: prompts said snake_case,
@@ -74,9 +76,11 @@ it('names ClassifiedTool and AskUser canonically, keeps the ledger label, and le
     $tool = new ClassifiedDeleteTool;
 
     expect($tool->name())->toBe('classified_delete_tool')
-        ->and($tool->actionType())->toBe('ClassifiedDeleteTool')
+        ->and($tool->ledgerActionType())->toBe('ClassifiedDeleteTool')
         ->and((new AskUser)->name())->toBe('ask_user')
-        ->and((new DeclaredNameTool)->name())->toBe('remove_it');
+        ->and((new DeclaredNameTool)->name())->toBe('remove_it')
+        // a declared name stays the ledger label, as before 0.17.0
+        ->and((new DeclaredNameTool)->ledgerActionType())->toBe('remove_it');
 
     config()->set('ai-kit.tools.canonical_names', false);
 
@@ -138,4 +142,9 @@ it('resumes a call paused under the old name against the renamed tool', function
     expect($result->failed)->toBeFalse()
         ->and(DeleteWidgetTool::$invocations)->toBe(1)
         ->and($result->answer())->toBe('Widget 4 is gone.');
+});
+
+it('QA H1: an app ClassifiedTool may declare its own protected actionType()', function () {
+    expect(class_exists(AppWriteTool::class))->toBeTrue()
+        ->and(method_exists(ClassifiedTool::class, 'actionType'))->toBeFalse();
 });

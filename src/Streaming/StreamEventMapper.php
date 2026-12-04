@@ -617,6 +617,12 @@ class StreamEventMapper
             return;
         }
 
+        // Never replace a reply with nothing: an empty `replace` would wipe
+        // the bubble and the stored message.
+        if (trim($reply) === '') {
+            return;
+        }
+
         $result->reply = $reply;
 
         $emit('replace', ['text' => $reply]);

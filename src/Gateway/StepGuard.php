@@ -69,6 +69,14 @@ class StepGuard
      * requests were billed). Only a retry that came back with nothing at
      * all keeps the original text, so the user is never left with less.
      */
+    /**
+     * A step with no text, no tool calls and nothing paused.
+     */
+    public static function isBlank(StepResponse $step): bool
+    {
+        return trim($step->text) === '' && $step->toolCalls === [] && $step->pendingApprovals === [];
+    }
+
     public static function mergeReplyRetry(StepResponse $first, StepResponse $retry): StepResponse
     {
         $merged = static::mergeRetry($first, $retry, keepFirstText: false);

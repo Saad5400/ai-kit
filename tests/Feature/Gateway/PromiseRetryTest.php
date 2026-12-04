@@ -185,3 +185,59 @@ it('spends the retry per invocation, not per process', function () {
 
     expect($GLOBALS['promiseRequests'])->toHaveCount(4);
 });
+
+it('QA H3: a blank retry keeps the original answer, with no replace and nothing wiped', function () {
+    promiseQueue(promiseText('سأبدأ الترجمة الآن.'), promiseText(''));
+
+    $frames = [];
+    $result = (new StreamEventMapper)->run(
+        (new FragileToolsAgent)->forUser((object) ['id' => 7])->stream('ترجم لي هذا الملف', provider: 'openrouter', model: 'test/model'),
+        function (string $event, array $data) use (&$frames) {
+            $frames[] = [$event, $data];
+        },
+    );
+
+    expect(array_column($frames, 0))->not->toContain('replace')
+        ->and(end($frames)[1])->not->toHaveKey('reply')
+        ->and($result->answer())->toBe('سأبدأ الترجمة الآن.')
+        ->and(promiseStoredReply())->toBe('سأبدأ الترجمة الآن.')
+        ->and(UsageEvent::query()->sole()->context)->toMatchArray(['reply_retry_dropped' => 'blank']);
+});
+
+it('QA M3: a rate-limited retry keeps the original answer instead of failing the turn', function () {
+    config()->set('ai-kit.gateway.failover.client_side.enabled', false);
+    $GLOBALS['promiseReplies'] = [Http::response(promiseText('I will translate it now.')), Http::response(['error' => ['message' => 'Rate limit exceeded']], 429)];
+
+    [$result, $wire] = promiseRun();
+
+    expect($result->failed)->toBeFalse()
+        ->and($wire)->toBe('I will translate it now.')
+        ->and(promiseStoredReply())->toBe('I will translate it now.')
+        ->and(DB::table('agent_conversation_messages')->where('role', 'assistant')->value('status'))->toBe('completed');
+});
+
+it('QA M3: a retry that errors mid-stream keeps the original answer', function () {
+    $GLOBALS['promiseReplies'] = [
+        Http::response(promiseText('I will translate it now.')),
+        Http::response(OpenRouterSse::body([
+            OpenRouterSse::chunk(['content' => 'Partial ']),
+            ['id' => 'gen-retry', 'error' => ['code' => 502, 'message' => 'Provider returned error']],
+        ])),
+    ];
+
+    [$result, $wire] = promiseRun();
+
+    expect($result->failed)->toBeFalse()
+        ->and($wire)->toBe('I will translate it now.')
+        ->and(promiseStoredReply())->toBe('I will translate it now.');
+});
+
+it('QA M3: a throwing non-streamed retry keeps the original answer', function () {
+    config()->set('ai-kit.gateway.failover.client_side.enabled', false);
+    $GLOBALS['promiseReplies'] = [Http::response(OpenRouterSse::completion('سأترجم الملف إلى العربية الآن.')), Http::response(['error' => ['message' => 'Rate limit exceeded']], 429)];
+
+    $response = (new FragileToolsAgent)->forUser((object) ['id' => 7])
+        ->prompt('ترجم لي هذا الملف', provider: 'openrouter', model: 'test/model');
+
+    expect($response->text)->toBe('سأترجم الملف إلى العربية الآن.');
+});

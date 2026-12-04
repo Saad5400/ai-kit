@@ -352,9 +352,19 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext)) !== null) {
             $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
 
-            $step = StepGuard::mergeReplyRetry($step, parent::generateTextStep(
-                $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
-            ));
+            try {
+                $retry = parent::generateTextStep(
+                    $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
+                );
+            } catch (Throwable $e) {
+                $retry = $this->keptOriginal($e);
+            }
+
+            if ($retry !== null && ! StepGuard::isBlank($retry)) {
+                $step = StepGuard::mergeReplyRetry($step, $retry);
+            } elseif ($retry !== null) {
+                $this->keptOriginal(null);
+            }
         }
 
         $reason = $this->wrapUpReason($step, $messages, $stepContext, $offeredTools);
@@ -454,26 +464,30 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         // A step about to end the turn passes the reply checks
         // (ReplyChecks; shipped: a promise of action with no tool call).
         // On a nudge: ONE re-request in the same step, the nudge as a
-        // transient user message. The superseded text already streamed, so
-        // a paragraph break separates it from the retry on the wire and
-        // StepRetried tells the mapper the step starts over; the merged STEP
-        // carries the retry alone, which is what the stored reply and the
-        // model's history see.
+        // transient user message. The retry is BUFFERED, not streamed: only
+        // a retry that came back usable (no error, not blank) reaches the
+        // wire — a paragraph break, StepRetried (the mapper starts the step
+        // over and sends `replace`), then its events — and replaces the
+        // step. A retry that failed (429, a stream error, a throw) or came
+        // back blank is dropped and the original answer stands: a guard
+        // must never cost the user an answer they already had.
         if (($nudge = $this->replyNudge($step, $messages, $tools, $offeredTools, $stepContext)) !== null) {
             $this->flagReplyRetry($nudge['check'], $step, $provider, $model, $stepContext);
 
-            yield (new TextDelta($this->generateEventId(), $this->generateEventId(), "\n\n", time()))->withInvocationId($invocationId);
-            yield (new StepRetried($this->generateEventId(), $nudge['check'], time()))->withInvocationId($invocationId);
-
-            $retry = yield from $this->withinSameStep(parent::generateStreamStep(
+            [$retry, $events] = $this->bufferedReplyRetry(parent::generateStreamStep(
                 $invocationId, $provider, $model, $instructions, StepGuard::wrapUpMessages($messages, $step, $nudge['nudge']), $tools, $schema, $options, $timeout, $stepContext,
             ));
 
-            if (! $retry instanceof StepResponse) {
-                return $retry;
-            }
+            if ($retry !== null) {
+                yield (new TextDelta($this->generateEventId(), $this->generateEventId(), "\n\n", time()))->withInvocationId($invocationId);
+                yield (new StepRetried($this->generateEventId(), $nudge['check'], time()))->withInvocationId($invocationId);
 
-            $step = StepGuard::mergeReplyRetry($step, $retry);
+                foreach ($events as $event) {
+                    yield $event;
+                }
+
+                $step = StepGuard::mergeReplyRetry($step, $retry);
+            }
         }
 
         $reason = $this->wrapUpReason($step, $messages, $stepContext, $offeredTools);
@@ -671,6 +685,70 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         }
 
         return ReplyChecks::claimNudge($step->text, TurnSoFar::fromMessages($messages, $offered, $stepContext->isFinalStep));
+    }
+
+    /**
+     * Run a reply-check retry to completion without yielding: its events and
+     * its step, or `[null, []]` when it errored, threw (control flow aside)
+     * or came back blank — the caller then keeps the original step.
+     *
+     * @return array{0: ?StepResponse, 1: list<StreamEvent>}
+     */
+    protected function bufferedReplyRetry(Generator $stream): array
+    {
+        $events = [];
+
+        try {
+            foreach ($stream as $event) {
+                if ($event instanceof Error) {
+                    $this->keptOriginal(null, $event->message);
+
+                    return [null, []];
+                }
+
+                if (! $event instanceof StreamStart) {
+                    $events[] = $event;
+                }
+            }
+
+            $retry = $stream->getReturn();
+        } catch (Throwable $e) {
+            $this->keptOriginal($e);
+
+            return [null, []];
+        }
+
+        if (! $retry instanceof StepResponse || StepGuard::isBlank($retry)) {
+            $this->keptOriginal(null);
+
+            return [null, []];
+        }
+
+        return [$retry, $events];
+    }
+
+    /**
+     * Log a dropped reply-check retry (rethrowing turn control flow) and
+     * return null — the original step stands.
+     */
+    protected function keptOriginal(?Throwable $e, ?string $error = null): null
+    {
+        if ($e !== null) {
+            foreach (ToolCallGuardLoop::PROPAGATE as $class) {
+                if ($e instanceof $class) {
+                    throw $e;
+                }
+            }
+        }
+
+        TurnContext::flag('reply_retry_dropped', $e !== null ? class_basename($e) : ($error !== null ? 'stream_error' : 'blank'));
+
+        Log::info('ai-kit: a reply-check retry failed or came back blank; the original answer stands', [
+            'exception' => $e !== null ? $e::class.': '.$e->getMessage() : null,
+            'error' => $error,
+        ]);
+
+        return null;
     }
 
     protected function flagReplyRetry(string $check, StepResponse $step, TextProvider $provider, string $model, StepContext $stepContext): void

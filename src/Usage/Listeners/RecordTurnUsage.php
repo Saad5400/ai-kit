@@ -89,8 +89,8 @@ class RecordTurnUsage
             'generation_ids' => $generationIds !== [] ? $generationIds : null,
             'duration_ms' => $durationMs,
             'ttft_ms' => $ttftMs,
-            'status' => $this->status($response, $flags),
-            'context' => $flags !== [] ? $flags : null,
+            'status' => $response->hasPendingApprovals() ? 'paused' : 'ok',
+            'context' => ($context = $this->withOutcome($response, $flags)) !== [] ? $context : null,
             'created_at' => now(),
         ]);
 
@@ -106,21 +106,30 @@ class RecordTurnUsage
     }
 
     /**
-     * `paused` › `max_steps` (the step budget ran out) › `empty` (no reply
-     * text at all) › `ok`. The two middle statuses are 0.17.0's; before,
-     * both were `ok` and indistinguishable from a good turn.
+     * The flags plus `outcome` for a completed turn that did not end well:
+     * `max_steps` (the step budget ran out) › `empty` (the turn ran the model
+     * and its reply has no text). `status` is NOT touched — apps bill and
+     * filter on `ok` (DECISIONS #40). A paused turn, or one that made no
+     * model call at all (a rejected approval resumes without one), has no
+     * outcome.
      *
      * @param  array<string, mixed>  $flags
+     * @return array<string, mixed>
      */
-    protected function status(AgentResponse $response, array $flags): string
+    protected function withOutcome(AgentResponse $response, array $flags): array
     {
-        return match (true) {
-            $response->hasPendingApprovals() => 'paused',
+        if ($response->hasPendingApprovals()) {
+            return $flags;
+        }
+
+        $outcome = match (true) {
             ($flags['max_steps'] ?? false) === true,
             ($flags['wrap_up'] ?? null) === StepGuard::STEP_EXHAUSTION => TurnUsageRecorded::MAX_STEPS,
-            trim(ReplyText::of($response)) === '' => TurnUsageRecorded::EMPTY,
-            default => 'ok',
+            $response->steps->isNotEmpty() && trim(ReplyText::of($response)) === '' => TurnUsageRecorded::EMPTY,
+            default => null,
         };
+
+        return $outcome === null ? $flags : [...$flags, 'outcome' => $outcome];
     }
 
     /**
