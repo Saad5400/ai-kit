@@ -15,6 +15,7 @@ use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolCall;
 use Laravel\Ai\Streaming\Events\ToolResult;
+use Saad\AiKit\Streaming\Events\StepRetried;
 use Throwable;
 
 /**
@@ -618,6 +619,9 @@ class StreamEventMapper
         } elseif ($event instanceof StreamStart) {
             // A new model round trip: the reply is the LAST step's text.
             $result->stepTexts[] = '';
+        } elseif ($event instanceof StepRetried && $result->stepTexts !== []) {
+            // The gateway re-requests this step and the retry replaces it.
+            $result->stepTexts[array_key_last($result->stepTexts)] = '';
         }
     }
 

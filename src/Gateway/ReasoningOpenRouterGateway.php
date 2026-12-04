@@ -27,6 +27,7 @@ use Laravel\Ai\Streaming\Events\ToolCall as ToolCallEvent;
 use Laravel\Ai\Tools\ToolNameResolver;
 use Saad\AiKit\Catalog\ModelRouting;
 use Saad\AiKit\Streaming\ErrorCode;
+use Saad\AiKit\Streaming\Events\StepRetried;
 use Saad\AiKit\Streaming\TurnCancelledException;
 use Saad\AiKit\Support\TurnContext;
 use Saad\AiKit\Usage\InterruptedSpend;
@@ -187,6 +188,14 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             }
         }
 
+        if ($this->promisedWithoutActing($step, $messages, $offeredTools)) {
+            $this->flagPromise($step, $provider, $model, $stepContext);
+
+            $step = StepGuard::mergePromiseRetry($step, parent::generateTextStep(
+                $provider, $model, $instructions, $this->promiseRetryMessages($messages, $step), $tools, $schema, $options, $timeout, $stepContext,
+            ));
+        }
+
         $reason = $this->wrapUpReason($step, $messages, $stepContext, $offeredTools);
 
         if ($reason === null) {
@@ -279,6 +288,28 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
 
                 $step = StepGuard::mergeRetry($step, $retry, keepFirstText: true);
             }
+        }
+
+        // A step that promised an action and called nothing — the turn's
+        // only step so far: ONE re-request in the same step, with a nudge.
+        // The promise already streamed, so a paragraph break separates it
+        // from the retry on the wire; the merged STEP carries the retry
+        // alone, which is what the stored reply and the model's history see.
+        if ($this->promisedWithoutActing($step, $messages, $offeredTools)) {
+            $this->flagPromise($step, $provider, $model, $stepContext);
+
+            yield (new TextDelta($this->generateEventId(), $this->generateEventId(), "\n\n", time()))->withInvocationId($invocationId);
+            yield (new StepRetried($this->generateEventId(), 'promise', time()))->withInvocationId($invocationId);
+
+            $retry = yield from $this->withinSameStep(parent::generateStreamStep(
+                $invocationId, $provider, $model, $instructions, $this->promiseRetryMessages($messages, $step), $tools, $schema, $options, $timeout, $stepContext,
+            ));
+
+            if (! $retry instanceof StepResponse) {
+                return $retry;
+            }
+
+            $step = StepGuard::mergePromiseRetry($step, $retry);
         }
 
         $reason = $this->wrapUpReason($step, $messages, $stepContext, $offeredTools);
@@ -449,6 +480,46 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
             $this->chat['wrap_up'] ?? [],
             leaked: $step instanceof InspectedStepResponse && $step->markupLeaked,
         );
+    }
+
+    /**
+     * @param  array<int, mixed>  $messages
+     */
+    protected function promisedWithoutActing(StepResponse $step, array $messages, bool $offeredTools): bool
+    {
+        if ($step instanceof InspectedStepResponse && $step->markupLeaked) {
+            return false;
+        }
+
+        return StepGuard::promisedWithoutActing($step, $messages, $offeredTools, $this->chat['promise_retry'] ?? []);
+    }
+
+    /**
+     * The retry's history: the promise as the assistant's turn, then the
+     * nudge — the same shape as a wrap-up's.
+     *
+     * @param  array<int, mixed>  $messages
+     * @return array<int, mixed>
+     */
+    protected function promiseRetryMessages(array $messages, StepResponse $step): array
+    {
+        $instruction = $this->chat['promise_retry']['instruction'] ?? null;
+
+        return StepGuard::wrapUpMessages($messages, $step, is_string($instruction) && $instruction !== ''
+            ? $instruction
+            : 'You said you would do something but called no tool. Either call the right tool now, or answer without promising an action you have not taken.');
+    }
+
+    protected function flagPromise(StepResponse $step, TextProvider $provider, string $model, StepContext $stepContext): void
+    {
+        TurnContext::flag('promise_retried', true);
+
+        Log::info('ai-kit: the model promised an action without calling a tool; retrying the step once', [
+            'provider' => $provider->name(),
+            'model' => $model,
+            'step' => $stepContext->stepNumber,
+            'promise' => PromiseDetector::closingSentence($step->text),
+        ]);
     }
 
     protected function wrapUpInstruction(string $reason): string
