@@ -192,6 +192,11 @@ class ToolCallGuardLoop extends TextGenerationLoop
     protected function resolvedToolResult(ToolCall $toolCall, ?Tool $tool, bool $isFinalStep, array $tools = [], ?RunContext $context = null): ToolResult
     {
         if ($isFinalStep) {
+            // The model still wanted a tool on the loop's last step: the
+            // step budget ran out (the usage row's status says so,
+            // {@see \Saad\AiKit\Usage\Events\TurnUsageRecorded::MAX_STEPS}).
+            TurnContext::flag('max_steps', true);
+
             return parent::resolvedToolResult($toolCall, $tool, $isFinalStep, $tools, $context);
         }
 

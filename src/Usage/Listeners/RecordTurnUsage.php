@@ -6,7 +6,10 @@ use Illuminate\Support\Facades\Context;
 use Laravel\Ai\Events\AgentPrompted;
 use Laravel\Ai\Events\AgentStreamed;
 use Laravel\Ai\Models\Conversation;
+use Laravel\Ai\Responses\AgentResponse;
+use Saad\AiKit\Conversations\ReplyText;
 use Saad\AiKit\Gateway\SpendCollector;
+use Saad\AiKit\Gateway\StepGuard;
 use Saad\AiKit\Support\TurnContext;
 use Saad\AiKit\Usage\ActiveRuns;
 use Saad\AiKit\Usage\Events\TurnUsageRecorded;
@@ -86,7 +89,7 @@ class RecordTurnUsage
             'generation_ids' => $generationIds !== [] ? $generationIds : null,
             'duration_ms' => $durationMs,
             'ttft_ms' => $ttftMs,
-            'status' => $response->hasPendingApprovals() ? 'paused' : 'ok',
+            'status' => $this->status($response, $flags),
             'context' => $flags !== [] ? $flags : null,
             'created_at' => now(),
         ]);
@@ -100,6 +103,24 @@ class RecordTurnUsage
         // A generation cut off on the way to completion — a failover attempt,
         // a sub-agent — was still billed: price it after the fact.
         $this->interrupted?->track($usageEvent, $pending, TurnContext::turnId(), TurnContext::turnMeta());
+    }
+
+    /**
+     * `paused` › `max_steps` (the step budget ran out) › `empty` (no reply
+     * text at all) › `ok`. The two middle statuses are 0.17.0's; before,
+     * both were `ok` and indistinguishable from a good turn.
+     *
+     * @param  array<string, mixed>  $flags
+     */
+    protected function status(AgentResponse $response, array $flags): string
+    {
+        return match (true) {
+            $response->hasPendingApprovals() => 'paused',
+            ($flags['max_steps'] ?? false) === true,
+            ($flags['wrap_up'] ?? null) === StepGuard::STEP_EXHAUSTION => TurnUsageRecorded::MAX_STEPS,
+            trim(ReplyText::of($response)) === '' => TurnUsageRecorded::EMPTY,
+            default => 'ok',
+        };
     }
 
     /**

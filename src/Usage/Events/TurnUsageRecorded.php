@@ -24,6 +24,24 @@ class TurnUsageRecorded
     public const FAILED = 'failed';
 
     /**
+     * A completed turn whose reply carried no text at all (0.17.0; was `ok`).
+     */
+    public const EMPTY = 'empty';
+
+    /**
+     * A completed turn that ran out of steps — its last step was the loop's
+     * forced, tool-less final step after tool rounds (0.17.0; was `ok`).
+     */
+    public const MAX_STEPS = 'max_steps';
+
+    /**
+     * Every status a COMPLETED (or paused) turn's row can carry.
+     *
+     * @var list<string>
+     */
+    public const COMPLETED = ['ok', 'paused', self::EMPTY, self::MAX_STEPS];
+
+    /**
      * @param  self::STOPPED|self::FAILED|null  $interruption  null for a completed or paused turn
      */
     public function __construct(
