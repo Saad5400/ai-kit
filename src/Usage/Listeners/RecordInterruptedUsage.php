@@ -65,6 +65,8 @@ class RecordInterruptedUsage
         // A failed title run is metered by ConversationTitle (status
         // `failed`) and must not drain the turn's collector.
         if ($event instanceof AgentFailed && ConversationTitle::isTitleAgent($event->prompt->agent)) {
+            $this->runs->forget($event->invocationId);
+
             return;
         }
 

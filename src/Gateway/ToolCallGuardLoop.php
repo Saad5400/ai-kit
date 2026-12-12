@@ -188,17 +188,16 @@ class ToolCallGuardLoop extends TextGenerationLoop
      * from users where email = …") and a stop / kill switch / budget throw
      * was swallowed into a tool result. With the guard on, a resumed tool's
      * failure goes through the same expose policy and `tool_error` flag as
-     * any other step, and control flow is re-raised — no later approved
-     * call runs after it.
+     * any other step. Control flow is re-raised whatever the guard setting
+     * — no later approved call runs after it.
      *
      * {@inheritdoc}
      */
     protected function resolveApprovalResults(array $approval, array $messages, array $tools, ?array $validatedApproval = null, ?RunContext $context = null): array
     {
-        if (! $this->enabled('handler_exceptions')) {
-            return parent::resolveApprovalResults($approval, $messages, $tools, $validatedApproval, $context);
-        }
-
+        // Not behind `handler_exceptions`: control flow re-raises even with
+        // the guard off (as on the step path, {@see failedToolResult()});
+        // only the masking is switched off ({@see executeTool()}).
         $this->resuming = true;
         $this->controlFlow = null;
 
@@ -237,6 +236,11 @@ class ToolCallGuardLoop extends TextGenerationLoop
 
             if ($this->propagates($exception)) {
                 throw $this->controlFlow = $exception;
+            }
+
+            if (! $this->enabled('handler_exceptions')) {
+                // Stock recovery: its catch turns the raw message into the result.
+                throw $exception;
             }
 
             // Stock prefixes "The tool call failed: " to this message.

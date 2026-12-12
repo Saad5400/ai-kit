@@ -14,7 +14,9 @@ the drift guard re-pinned on v1.6.0. **README › Upgrading to v0.18.0** lists w
   now overrides `failedToolResult()` — on the step path and the agent-as-tool streaming path — and
   the resume path's `executeTool()`: it unwraps (`ToolCallGuardLoop::unwrap()`), re-throws the
   `PROPAGATE` list (also with `tool_errors.enabled` false), masks per `tool_errors.expose`, flags
-  `tool_error` and logs a warning instead of reporting.
+  `tool_error` and logs a warning instead of reporting. On an approval resume, control flow now
+  re-raises with the guard off too (before, `tool_errors.enabled` / `handler_exceptions` false sent
+  the resume through stock's catch, which swallowed a stop / kill / budget throw).
 - Conversation titles: `RememberConversation` now prompts `ConversationTitleAgent`. `StampTurnStart`,
   `RecordTurnUsage` and `RecordInterruptedUsage` skip that agent (`ConversationTitle::isTitleAgent()`),
   so the title is still exactly one `conversation_title` row and never drains the turn's spend
