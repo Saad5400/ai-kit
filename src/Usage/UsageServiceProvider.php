@@ -11,6 +11,7 @@ use Laravel\Ai\Events\AgentFailedOver;
 use Laravel\Ai\Events\AgentPrompted;
 use Laravel\Ai\Events\AgentStreamed;
 use Laravel\Ai\Events\PromptingAgent;
+use Laravel\Ai\Events\StepFailed;
 use Laravel\Ai\Events\StreamingAgent;
 use Saad\AiKit\Gateway\GenerationCostResolver;
 use Saad\AiKit\Streaming\Events\TurnStopped;
@@ -77,6 +78,14 @@ class UsageServiceProvider extends ServiceProvider
         // cut-off generations priced later (InterruptedSpendResolved).
         if ($this->app['config']->get('ai-kit.usage.record_interrupted', true)) {
             Event::listen([AgentFailed::class, TurnStopped::class], RecordInterruptedUsage::class);
+
+            // The tokens a failed step reported before it died (laravel/ai
+            // ≥ 1.4.3), for that row.
+            Event::listen(StepFailed::class, function (StepFailed $event): void {
+                if ($event->usage !== null) {
+                    $this->app->make(ActiveRuns::class)->addFailedStepUsage($event->invocationId, $event->usage);
+                }
+            });
         }
 
         if ($this->app['config']->get('ai-kit.usage.record_failovers', true)) {

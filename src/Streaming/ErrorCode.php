@@ -29,7 +29,7 @@ final class ErrorCode
     /** The provider reported an error inside the stream (OpenRouter's `{"error":…}` frame). */
     public const STREAM_ERROR = 'stream_error';
 
-    /** The provider is down, overloaded or unreachable (5xx, 408, a dropped connection). Retrying later can work. */
+    /** The provider is down, overloaded or unreachable (5xx, 408, a dropped connection, a stream that ended before its finish). Retrying later can work. */
     public const PROVIDER_UNAVAILABLE = 'provider_unavailable';
 
     /** The provider rate-limited the request (429). */
@@ -75,9 +75,12 @@ final class ErrorCode
     {
         return match (true) {
             $exception === null => null,
+            // No error event: laravel/ai ≥ 1.6 throws this for a stream that
+            // ended without a finish reason — the provider cut it short (a
+            // dropped upstream, a truncated body), so a retry can work.
             $exception instanceof StreamErrorException => $exception->error !== null
                 ? self::forError($exception->error)
-                : self::STREAM_ERROR,
+                : self::PROVIDER_UNAVAILABLE,
             $exception instanceof RateLimitedException => self::RATE_LIMITED,
             $exception instanceof AiKilledException => self::KILLED,
             $exception instanceof ProviderOverloadedException,

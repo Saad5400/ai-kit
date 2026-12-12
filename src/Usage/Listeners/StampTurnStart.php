@@ -4,6 +4,7 @@ namespace Saad\AiKit\Usage\Listeners;
 
 use Laravel\Ai\Events\PromptingAgent;
 use Laravel\Ai\Events\StreamingAgent;
+use Saad\AiKit\Gateway\ConversationTitle;
 use Saad\AiKit\Support\TurnContext;
 use Saad\AiKit\Usage\ActiveRuns;
 
@@ -20,6 +21,10 @@ class StampTurnStart
 
     public function handle(PromptingAgent|StreamingAgent $event): void
     {
+        if (ConversationTitle::isTitleAgent($event->prompt->agent)) {
+            return;
+        }
+
         TurnContext::stampStart($event->invocationId);
 
         $this->runs->remember($event->invocationId, $event->prompt);

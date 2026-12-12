@@ -3,6 +3,7 @@
 namespace Saad\AiKit\Usage;
 
 use Laravel\Ai\Prompts\AgentPrompt;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Saad\AiKit\Streaming\Events\TurnStopped;
 
 /**
@@ -16,6 +17,15 @@ class ActiveRuns
     /** @var array<string, AgentPrompt> */
     protected array $prompts = [];
 
+    /**
+     * The usage providers reported for steps that FAILED, by invocation id
+     * (laravel/ai ≥ 1.4.3 `StepFailed::$usage`) — tokens the run context
+     * never recorded, since only completed steps are recorded.
+     *
+     * @var array<string, TextUsage>
+     */
+    protected array $failedUsage = [];
+
     public function remember(string $invocationId, AgentPrompt $prompt): void
     {
         $this->prompts[$invocationId] = $prompt;
@@ -28,7 +38,19 @@ class ActiveRuns
 
     public function forget(string $invocationId): void
     {
-        unset($this->prompts[$invocationId]);
+        unset($this->prompts[$invocationId], $this->failedUsage[$invocationId]);
+    }
+
+    public function addFailedStepUsage(string $invocationId, TextUsage $usage): void
+    {
+        $this->failedUsage[$invocationId] = isset($this->failedUsage[$invocationId])
+            ? $this->failedUsage[$invocationId]->add($usage)
+            : $usage;
+    }
+
+    public function failedStepUsage(string $invocationId): ?TextUsage
+    {
+        return $this->failedUsage[$invocationId] ?? null;
     }
 
     /**
@@ -47,5 +69,6 @@ class ActiveRuns
     public function flush(): void
     {
         $this->prompts = [];
+        $this->failedUsage = [];
     }
 }

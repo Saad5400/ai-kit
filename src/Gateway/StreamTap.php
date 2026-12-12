@@ -23,6 +23,14 @@ class StreamTap
     /** The last non-zero `usage.cost` seen. */
     public ?float $cost = null;
 
+    /**
+     * The last chunk that carried a `usage` frame — its token counts are put
+     * on an in-stream Error (laravel/ai ≥ 1.4.3 passes them to StepFailed).
+     *
+     * @var array<string, mixed>|null
+     */
+    public ?array $usageChunk = null;
+
     public function __construct(
         public readonly mixed $body,
         public readonly MarkupLeakFilter $filter,

@@ -84,6 +84,8 @@ it('closes a reasoning block that never gave way to content', function () {
     $events = [];
     GatewayFactory::streamed(GatewayFactory::gateway(), [
         OpenRouterSse::chunk(['reasoning' => 'only thinking']),
+        // laravel/ai ≥ 1.6: a stream with no finish reason is no step at all.
+        OpenRouterSse::chunk([], finishReason: 'stop'),
     ], $events);
 
     expect(array_map(get_class(...), $events))->toBe([

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Contracts\Tool;
+use Laravel\Ai\Exceptions\ToolExecutionException;
 use Laravel\Ai\Gateway\RunContext;
 use Laravel\Ai\Gateway\TextGenerationLoop;
 use Laravel\Ai\Gateway\TextGenerationOptions;
@@ -53,9 +54,15 @@ use Throwable;
  * Both are counted on the turn's usage row: `TurnContext::flag()` with
  * `unknown_tool` / `tool_error` (the tool's name).
  *
- * `ai-kit.chat.tool_errors.enabled` = false restores stock behaviour
- * exactly. Installed by {@see GuardedOpenRouterProvider}; the drift guard
- * pins TextGenerationLoop.php, whose protected seams this rides.
+ * Since laravel/ai 1.4 stock itself turns a throwing handler into a failed
+ * result (wrapping it in ToolExecutionException) — but with the RAW message
+ * and with control flow swallowed. The guard rides that seam
+ * ({@see failedToolResult()}): it unwraps, re-throws control flow and masks.
+ *
+ * `ai-kit.chat.tool_errors.enabled` = false restores stock behaviour,
+ * except that control-flow exceptions still end the turn. Installed by
+ * {@see GuardedOpenRouterProvider}; the drift guard pins
+ * TextGenerationLoop.php, whose protected seams this rides.
  */
 class ToolCallGuardLoop extends TextGenerationLoop
 {
@@ -226,6 +233,8 @@ class ToolCallGuardLoop extends TextGenerationLoop
         try {
             return parent::executeTool($tool, $arguments, $toolCallId, $context);
         } catch (Throwable $exception) {
+            $exception = self::unwrap($exception);
+
             if ($this->propagates($exception)) {
                 throw $this->controlFlow = $exception;
             }
@@ -332,23 +341,54 @@ class ToolCallGuardLoop extends TextGenerationLoop
             ), $context);
         }
 
+        return parent::resolvedToolResult($toolCall, $tool, $isFinalStep, $tools, $context);
+    }
+
+    /**
+     * Since laravel/ai 1.4 a throwing handler no longer escapes the loop:
+     * stock wraps it in ToolExecutionException and turns it into a failed
+     * result here — reporting it and handing the RAW message to the model.
+     * Both the step path and the agent-as-tool streaming path come through
+     * this seam, so the guard sits here:
+     *
+     *  - control flow (a stop, the kill switch, the budget guard) is
+     *    unwrapped and re-thrown — it ends the turn, never becomes a result;
+     *  - anything else goes through the expose policy and the `tool_error`
+     *    flag ({@see failedToolMessage()}), logged as a warning instead of
+     *    reported.
+     *
+     * Control flow propagates even with `tool_errors.enabled` = false (stock
+     * 1.2 propagated EVERY handler exception, so swallowing a stop would be
+     * a regression, not "stock"); only the message masking is switched off.
+     *
+     * {@inheritdoc}
+     */
+    protected function failedToolResult(ToolCall $toolCall, ToolExecutionException $exception): ToolResult
+    {
+        $original = self::unwrap($exception);
+
+        if ($this->propagates($original)) {
+            throw $original;
+        }
+
         if (! $this->enabled('handler_exceptions')) {
-            return parent::resolvedToolResult($toolCall, $tool, $isFinalStep, $tools, $context);
+            return parent::failedToolResult($toolCall, $exception);
         }
 
-        try {
-            return parent::resolvedToolResult($toolCall, $tool, $isFinalStep, $tools, $context);
-        } catch (Throwable $exception) {
-            if ($this->propagates($exception)) {
-                throw $exception;
-            }
+        return $this->toolResult($toolCall, $this->failedToolMessage($toolCall, $original), failed: true);
+    }
 
-            return $this->recordedToolResult($this->toolResult(
-                $toolCall,
-                $this->failedToolMessage($toolCall, $exception),
-                failed: true,
-            ), $context);
+    /**
+     * The exception a tool really threw: laravel/ai ≥ 1.4 wraps it in
+     * ToolExecutionException (nested once per agent-as-tool level).
+     */
+    public static function unwrap(Throwable $exception): Throwable
+    {
+        while ($exception instanceof ToolExecutionException) {
+            $exception = $exception->exception;
         }
+
+        return $exception;
     }
 
     /**

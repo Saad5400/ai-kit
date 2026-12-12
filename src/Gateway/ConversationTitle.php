@@ -5,6 +5,7 @@ namespace Saad\AiKit\Gateway;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Support\Str;
+use Laravel\Ai\Agents\ConversationTitleAgent;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Responses\TextResponse;
@@ -15,10 +16,14 @@ use Throwable;
 /**
  * laravel/ai's conversation-title call, metered on its own.
  *
- * RememberConversation::generateTitle() runs a bare
- * `textGenerationLoop()->generate()` — no agent, no agent event — so its
- * cost landed in the turn's spend collector and was billed to the user as
- * part of their first turn, under the turn's model. The kit's loop
+ * RememberConversation::generateTitle() prompts laravel/ai's
+ * ConversationTitleAgent (≥ 1.4; before that a bare
+ * `textGenerationLoop()->generate()`), so its cost lands in the turn's spend
+ * collector and would be billed to the user as part of their first turn,
+ * under the turn's model. Since 1.4 the title run also fires its own
+ * PromptingAgent / AgentPrompted / AgentFailed: the kit's usage listeners
+ * skip it ({@see isTitleAgent()}) — this class writes its ONE row, so a
+ * title is never metered twice nor drains the turn's collector. The kit's loop
  * recognises the call ({@see isTitleCall()}: the vendor's fixed title
  * instruction, no tools; RememberConversation.php is pinned by the drift
  * guard) and:
@@ -37,6 +42,16 @@ final class ConversationTitle
 
     /** The opening of laravel/ai's title instruction (RememberConversation). */
     public const INSTRUCTION_PREFIX = 'Generate a concise 3-5 word title for a conversation';
+
+    /**
+     * The agent laravel/ai prompts for a conversation's title (≥ 1.4). Its
+     * run is metered by {@see metered()} alone, so every agent-event
+     * listener that writes or drains usage skips it.
+     */
+    public static function isTitleAgent(mixed $agent): bool
+    {
+        return $agent instanceof ConversationTitleAgent;
+    }
 
     /**
      * @param  array<int, mixed>  $tools

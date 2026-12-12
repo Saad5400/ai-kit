@@ -12,6 +12,8 @@ use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\TextEnd;
 use Laravel\Ai\Streaming\Events\TextStart;
 use Laravel\Ai\Streaming\Events\ToolCall as ToolCallEvent;
+use Laravel\Ai\Streaming\Events\ToolInputDelta;
+use Laravel\Ai\Streaming\Events\ToolInputStart;
 use Saad\AiKit\Gateway\InspectedStepResponse;
 use Saad\AiKit\Support\TurnContext;
 use Saad\AiKit\Tests\Support\GatewayFactory;
@@ -137,10 +139,14 @@ it('emits the released tail before the step tool calls', function () {
         OpenRouterSse::chunk(['tool_calls' => [['index' => 0, 'id' => 'call_1', 'function' => ['name' => 'lookup', 'arguments' => '{}']]]], finishReason: 'tool_calls'),
     ], $events);
 
+    // laravel/ai ≥ 1.4.2 announces the call's input as it streams, ahead
+    // of the released tail; the tail still precedes TextEnd and the call.
     expect(array_map(get_class(...), $events))->toBe([
         StreamStart::class,
         TextStart::class,
         TextDelta::class,
+        ToolInputStart::class,
+        ToolInputDelta::class,
         TextDelta::class,
         TextEnd::class,
         ToolCallEvent::class,

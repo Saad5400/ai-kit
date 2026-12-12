@@ -515,6 +515,17 @@ optimizeDeps: { exclude: ['@saad5400/ai-kit'] },
 ssr: { noExternal: ['@saad5400/ai-kit'] },   // Inertia SSR builds
 ```
 
+## Upgrading to v0.18.0 (laravel/ai 1.6)
+
+The kit now requires `laravel/ai ^1.6` (was `~1.2.2`). Run `composer update saad/ai-kit laravel/ai`. No config, migration or app code change is required; what moved underneath and what the kit kept:
+
+- **Throwing tool handlers.** laravel/ai 1.4 wraps a handler's exception in `ToolExecutionException` and turns it into a failed result itself — with the raw message, `report()`ed, and with a stop / kill switch / budget throw swallowed. `ToolCallGuardLoop` now hooks that seam (`failedToolResult()`): control flow is unwrapped and still ends the turn (also with `chat.tool_errors.enabled` false), the message reaches the model only for `tool_errors.expose` classes, and the failure is a logged warning, not a reported exception. With `tool_errors.handler_exceptions` false you get stock 1.6: the turn goes on and the model sees `The tool call failed: <message>` (it used to throw).
+- **Conversation titles** are a `Laravel\Ai\Agents\ConversationTitleAgent` run with its own agent events. The usage listeners skip it, so the title is still ONE `conversation_title` row and the turn row is untouched.
+- **Stored content.** Stock now stores every step's text joined; `EncryptedConversationStore` keeps 0.17's content (`contentFor()` override). A stock-store app sees the joined text on failed rows.
+- **Streams.** New `ToolInputStart` / `ToolInputDelta` / `ToolInputError` events are not mapped to wire frames (the `tool` chip still opens on the call). A stream that ends without a finish reason now fails the step with `StreamErrorException` — its `error.code` on the wire is `provider_unavailable` (was impossible before).
+- **OpenRouter.** An `error` body inside an HTTP 200 with code 429 / an overload status now throws `RateLimitedException` / `ProviderOverloadedException`, so it fails over like the HTTP status would. `CacheInstructions` is honoured on OpenRouter; tools marked `#[Strict]` are sent strict.
+- **Interrupted spend.** A failed step's reported tokens (`StepFailed::$usage`) are added to the `failed` / `stopped` usage row.
+
 ## Upgrading to v0.17.0 (reply hygiene)
 
 Defaults that change behaviour for an app that does nothing:
