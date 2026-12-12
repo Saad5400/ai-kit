@@ -3,9 +3,9 @@
 Releases are git tags on `main`. Earlier history is recorded per milestone in
 [`docs/PLAN.md`](docs/PLAN.md); this file starts at 0.11.0 and is the log from here on.
 
-## 0.18.0 — unreleased
+## 0.18.0 — 2026-12-12
 
-laravel/ai `~1.2.2` → **`^1.6`** (1.3.0 … 1.6.0). Every vendor source the kit hooks was re-read and
+laravel/ai `~1.2.2` → **`~1.6.0`** (1.3.0 … 1.6.0; pinned per minor because the kit extends internal classes). Every vendor source the kit hooks was re-read and
 the drift guard re-pinned on v1.6.0. **README › Upgrading to v0.18.0** lists what apps see.
 
 **Changed (kept guarantees under the new vendor behaviour)**
