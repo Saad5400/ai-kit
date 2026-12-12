@@ -26,6 +26,7 @@ use Laravel\Ai\Streaming\Events\StreamEvent;
 use Laravel\Ai\Streaming\Events\StreamStart;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolCall as ToolCallEvent;
+use Laravel\Ai\Streaming\Events\ToolInputStart;
 use Laravel\Ai\Tools\ToolNameResolver;
 use Saad\AiKit\Agents\ToolName;
 use Saad\AiKit\Catalog\ModelRouting;
@@ -844,6 +845,13 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
     protected function withResolvedToolNames(Generator $stream, array $tools): Generator
     {
         foreach ($stream as $key => $event) {
+            // laravel/ai ≥ 1.4.2 announces a call's input before the call:
+            // same spelling as the call it becomes (cosmetic — the loop
+            // matches the two by id).
+            if ($event instanceof ToolInputStart && ($tool = ToolName::find($event->toolName, $tools)) !== null) {
+                $event->toolName = ToolNameResolver::resolve($tool);
+            }
+
             if ($event instanceof ToolCallEvent) {
                 $tool = ToolName::find($event->toolCall->name, $tools);
 
@@ -973,19 +981,20 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
     /**
      * Stock declares array, but OpenRouter occasionally returns a 2xx whose
      * body decodes to null; that must surface as an AiException, not a
-     * TypeError before stock's own emptiness guard can run.
+     * TypeError before stock's own emptiness guard can run. An `error` body
+     * goes to stock, which (≥ 1.6) classifies an in-body 429 / overload code
+     * as RateLimitedException / ProviderOverloadedException — failover-able
+     * — against this gateway's {@see overloadedStatusCodes()}.
      *
      * @param  array<string, mixed>|null  $data
      */
     protected function validateTextResponse(?array $data): void
     {
-        if (! $data || isset($data['error'])) {
-            throw new AiException(sprintf(
-                'OpenRouter Error: [%s] %s',
-                $data['error']['type'] ?? $data['error']['code'] ?? 'unknown',
-                $data['error']['message'] ?? 'Empty or invalid OpenRouter response.',
-            ));
+        if (! $data) {
+            throw new AiException('OpenRouter Error: [unknown] Empty or invalid OpenRouter response.');
         }
+
+        parent::validateTextResponse($data);
     }
 
     /**
@@ -1173,9 +1182,22 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         $tap = new StreamTap($streamBody, $this->markupLeakFilter());
 
         $step = null;
+        $error = null;
 
         try {
-            $step = yield from parent::processTextStream($invocationId, $provider, $model, $tap);
+            // Iterated by hand (as recordingStream() already does further
+            // out) to keep the step's in-stream Error in hand.
+            $events = parent::processTextStream($invocationId, $provider, $model, $tap);
+
+            foreach ($events as $key => $event) {
+                if ($event instanceof Error) {
+                    $error = $event;
+                }
+
+                yield $key => $event;
+            }
+
+            $step = $events->getReturn();
         } finally {
             if (! $step instanceof StepResponse) {
                 $this->recordInterruptedStep($tap);
@@ -1183,6 +1205,13 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
         }
 
         if (! $step instanceof StepResponse) {
+            // Stock's OpenRouter Error carries no usage; a usage frame the
+            // tap saw before the cut goes on it, so laravel/ai's StepFailed
+            // (≥ 1.4.3) reports the interrupted step's tokens.
+            if ($error !== null && $error->usage === null && $tap->usageChunk !== null) {
+                $error->usage = $this->extractUsage($tap->usageChunk);
+            }
+
             return $step;
         }
 
@@ -1271,6 +1300,7 @@ class ReasoningOpenRouterGateway extends OpenRouterGateway
 
         if (isset($data['usage'])) {
             $tap->cost = $this->extractOpenRouterCost($data) ?? $tap->cost;
+            $tap->usageChunk = ['usage' => $data['usage']];
         }
 
         if (! is_array($data['choices'][0]['delta'] ?? null)) {

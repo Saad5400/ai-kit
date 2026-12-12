@@ -3,6 +3,42 @@
 Releases are git tags on `main`. Earlier history is recorded per milestone in
 [`docs/PLAN.md`](docs/PLAN.md); this file starts at 0.11.0 and is the log from here on.
 
+## 0.18.0 — 2026-12-12
+
+laravel/ai `~1.2.2` → **`~1.6.0`** (1.3.0 … 1.6.0; pinned per minor because the kit extends internal classes). Every vendor source the kit hooks was re-read and
+the drift guard re-pinned on v1.6.0. **README › Upgrading to v0.18.0** lists what apps see.
+
+**Changed (kept guarantees under the new vendor behaviour)**
+- `ToolCallGuardLoop`: laravel/ai 1.4 wraps a throwing handler in `ToolExecutionException` and
+  recovers inside the loop (raw message to the model, `report()`, control flow swallowed). The guard
+  now overrides `failedToolResult()` — on the step path and the agent-as-tool streaming path — and
+  the resume path's `executeTool()`: it unwraps (`ToolCallGuardLoop::unwrap()`), re-throws the
+  `PROPAGATE` list (also with `tool_errors.enabled` false), masks per `tool_errors.expose`, flags
+  `tool_error` and logs a warning instead of reporting. On an approval resume, control flow now
+  re-raises with the guard off too (before, `tool_errors.enabled` / `handler_exceptions` false sent
+  the resume through stock's catch, which swallowed a stop / kill / budget throw).
+- Conversation titles: `RememberConversation` now prompts `ConversationTitleAgent`. `StampTurnStart`,
+  `RecordTurnUsage` and `RecordInterruptedUsage` skip that agent (`ConversationTitle::isTitleAgent()`),
+  so the title is still exactly one `conversation_title` row and never drains the turn's spend
+  collector or consumes its flags.
+- `EncryptedConversationStore::contentFor()` keeps 0.17's row content (stock 1.4.1 joins every
+  step's text); `resumePausedRow()` re-mirrored on the 1.6 body.
+- `ErrorCode::forException()`: a `StreamErrorException` with no error event — laravel/ai 1.6's
+  stream that ended without a finish reason — is `provider_unavailable` (was `stream_error`).
+- `ReasoningOpenRouterGateway::validateTextResponse()` hands an `error` body to stock, which now
+  throws `RateLimitedException` / `ProviderOverloadedException` for an in-body 429 / overload code
+  (failover-able); an empty body is still an `AiException`.
+- `ReasoningOpenRouterGateway::withResolvedToolNames()` also renames `ToolInputStart`.
+
+**Added**
+- The gateway puts the usage frame it saw before an in-stream error on the `Error` event, so
+  laravel/ai's `StepFailed::$usage` carries it; `ActiveRuns` keeps it per run and
+  `RecordInterruptedUsage` adds those tokens to the `failed` / `stopped` row.
+- `StreamTap::$usageChunk`; `ActiveRuns::addFailedStepUsage()` / `failedStepUsage()`.
+
+**Not mapped (deliberately)**: `ToolInputStart` / `ToolInputDelta` / `ToolInputError` produce no
+wire frame — the kit's frame vocabulary is unchanged.
+
 ## 0.17.0 — 2026-12-04
 
 Reply hygiene for every consumer (catodemy AI audit 2026-12 §2.2, §2.5, §6; UQUCC and S Grade

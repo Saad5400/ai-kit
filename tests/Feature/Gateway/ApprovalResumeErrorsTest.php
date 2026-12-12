@@ -90,6 +90,35 @@ it('re-raises a control-flow exception a resumed tool throws', function () {
     expect(fn () => resumeApprove($conversation))->toThrow(BudgetExceededException::class);
 });
 
+it('re-raises resumed control flow with the guard switched off, and stays stock otherwise', function () {
+    config()->set('ai-kit.chat.tool_errors.enabled', false);
+
+    $conversation = resumePause();
+
+    ExplodingApprovalTool::$throws = new BudgetExceededException(1.0, 1.0, 60);
+
+    expect(fn () => resumeApprove($conversation))->toThrow(BudgetExceededException::class);
+});
+
+it('hands the raw resumed failure to the model with handler_exceptions off (stock)', function () {
+    config()->set('ai-kit.chat.tool_errors.handler_exceptions', false);
+
+    $conversation = resumePause();
+
+    ExplodingApprovalTool::$throws = new RuntimeException('raw widget failure');
+    $GLOBALS['resumeReplies'][] = OpenRouterSse::body([
+        OpenRouterSse::chunk(['content' => 'Sorry.'], finishReason: 'stop'),
+        OpenRouterSse::usageFrame(['prompt_tokens' => 10, 'completion_tokens' => 2]),
+    ]);
+
+    $result = resumeApprove($conversation);
+
+    $tool = collect(end($GLOBALS['resumeRequests'])['messages'])->firstWhere('role', 'tool');
+
+    expect($result->failed)->toBeFalse()
+        ->and($tool['content'])->toContain('The tool call failed: raw widget failure');
+});
+
 it('re-QA 6: a nested agent run inside a resumed tool is not treated as a resume', function () {
     $conversationId = resumePause();
 

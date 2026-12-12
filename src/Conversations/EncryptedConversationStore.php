@@ -218,10 +218,16 @@ class EncryptedConversationStore extends DatabaseConversationStore
             $steps = $this->withoutReplayBlocks($steps);
         }
 
+        $content = $this->contentFor($response, $steps);
+
+        if (blank($content)) {
+            $content = (string) ConversationContent::reveal($paused->content);
+        }
+
         $now = now();
 
         $this->table($this->messagesTable())->where('id', $paused->id)->update($this->sealed($this->withReplyContent([
-            'content' => blank($response->text) ? (string) ConversationContent::reveal($paused->content) : $response->text,
+            'content' => $content,
             'steps' => $steps->toJson(),
             'usage' => json_encode(TextUsage::fromArray($this->decoded($paused->usage))->add($response->usage)),
             'meta' => json_encode($this->mergedMeta($paused, $response, $exception)),
@@ -334,6 +340,23 @@ class EncryptedConversationStore extends DatabaseConversationStore
             ->orderByDesc('id')
             ->cursorPaginate($perPage, ['*'], $cursorName, $cursor)
             ->through(fn (object $record): StoredMessage => StoredMessage::fromArray((array) $this->revealed($record)));
+    }
+
+    /**
+     * laravel/ai ≥ 1.4.1 stores every step's text joined (`contentFor()`)
+     * where 1.2 stored `$response->text`. The kit keeps 0.17's content:
+     * a completed or paused row's content is re-derived from its steps by
+     * {@see withReplyContent()} anyway (the final-step rule), and a FAILED
+     * row keeps the text the vendor's response carries — the interrupted
+     * step's partial the user watched stream, not the narration before the
+     * tool calls glued in front of it. With `final_step_only` = false this
+     * is the "whole text, exactly as before 0.17.0" that switch promises.
+     *
+     * @param  Collection<int, array<string, mixed>>  $steps
+     */
+    protected function contentFor(AgentResponse $response, Collection $steps): string
+    {
+        return (string) $response->text;
     }
 
     /**

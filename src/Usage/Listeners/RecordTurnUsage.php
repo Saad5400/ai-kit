@@ -8,6 +8,7 @@ use Laravel\Ai\Events\AgentStreamed;
 use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Responses\AgentResponse;
 use Saad\AiKit\Conversations\ReplyText;
+use Saad\AiKit\Gateway\ConversationTitle;
 use Saad\AiKit\Gateway\SpendCollector;
 use Saad\AiKit\Gateway\StepGuard;
 use Saad\AiKit\Support\TurnContext;
@@ -41,6 +42,12 @@ class RecordTurnUsage
 
     public function handle(AgentPrompted $event): void
     {
+        // The title run is metered on its own ({@see ConversationTitle}); a
+        // row here would bill it twice and drain the turn's collector.
+        if (ConversationTitle::isTitleAgent($event->prompt->agent)) {
+            return;
+        }
+
         rescue(fn () => $this->record($event));
     }
 

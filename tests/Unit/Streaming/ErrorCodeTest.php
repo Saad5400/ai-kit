@@ -29,7 +29,8 @@ it('folds a provider error type into the kit vocabulary', function (string $type
 it('codes a thrown exception', function () {
     expect(ErrorCode::forException(null))->toBeNull()
         ->and(ErrorCode::forException(new StreamErrorException(new Error('e1', '502', 'm', false, 1))))->toBe(ErrorCode::PROVIDER_UNAVAILABLE)
-        ->and(ErrorCode::forException(new StreamErrorException))->toBe(ErrorCode::STREAM_ERROR)
+        // No error event: laravel/ai ≥ 1.6's stream that ended without a finish reason.
+        ->and(ErrorCode::forException(new StreamErrorException))->toBe(ErrorCode::PROVIDER_UNAVAILABLE)
         ->and(ErrorCode::forException(new ProviderOverloadedException('down')))->toBe(ErrorCode::PROVIDER_UNAVAILABLE)
         ->and(ErrorCode::forException(new ConnectionException('reset')))->toBe(ErrorCode::PROVIDER_UNAVAILABLE)
         ->and(ErrorCode::forException(new RateLimitedException('slow')))->toBe(ErrorCode::RATE_LIMITED)

@@ -8,6 +8,7 @@ use Laravel\Ai\Events\AgentFailed;
 use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\Data\TextUsage;
+use Saad\AiKit\Gateway\ConversationTitle;
 use Saad\AiKit\Gateway\SpendCollector;
 use Saad\AiKit\Streaming\Events\TurnStopped;
 use Saad\AiKit\Streaming\TurnCancelledException;
@@ -33,7 +34,9 @@ use Throwable;
  * `failed` (anything else), carrying what the spend collector holds: the
  * exact cost and generation ids of every step the turn completed, plus an
  * interrupted step whose usage frame arrived before the cut. Tokens are
- * the completed steps' (the run context's recorded response). Then
+ * the completed steps' (the run context's recorded response) plus the
+ * failed step's, when the provider reported them before failing
+ * (`StepFailed::$usage`, laravel/ai ≥ 1.4.3, kept by {@see ActiveRuns}). Then
  * {@see TurnUsageRecorded} fires with the interruption named — the budget
  * listener counts both kinds; whether to DEBIT is the app's ruling
  * (stopped → debit, failed → record only).
@@ -59,6 +62,14 @@ class RecordInterruptedUsage
 
     public function handle(AgentFailed|TurnStopped $event): void
     {
+        // A failed title run is metered by ConversationTitle (status
+        // `failed`) and must not drain the turn's collector.
+        if ($event instanceof AgentFailed && ConversationTitle::isTitleAgent($event->prompt->agent)) {
+            $this->runs->forget($event->invocationId);
+
+            return;
+        }
+
         rescue(function () use ($event) {
             if ($event instanceof AgentFailed) {
                 $this->record($event->invocationId, $event->prompt, $event->exception);
@@ -70,6 +81,8 @@ class RecordInterruptedUsage
 
     protected function record(string $invocationId, AgentPrompt $prompt, Throwable $exception): void
     {
+        $failedStepUsage = $this->runs->failedStepUsage($invocationId);
+
         $this->runs->forget($invocationId);
 
         $exists = UsageEvent::query()
@@ -118,6 +131,13 @@ class RecordInterruptedUsage
         $agent = $prompt->agent;
         $context = $prompt->runContext();
         $usage = $context?->recordedResponse()->usage ?? new TextUsage;
+
+        // Plus what the provider reported for the step that failed (a usage
+        // frame ahead of the error frame) — tokens the context never
+        // recorded, mirroring the cost the spend collector already holds.
+        if ($failedStepUsage !== null) {
+            $usage = $usage->add($failedStepUsage);
+        }
 
         $participant = method_exists($agent, 'conversationParticipant') ? $agent->conversationParticipant() : null;
         $conversationId = method_exists($agent, 'currentConversation') ? $agent->currentConversation() : null;

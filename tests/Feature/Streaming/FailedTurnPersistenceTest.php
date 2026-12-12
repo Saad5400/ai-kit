@@ -184,7 +184,12 @@ function expectFailedTurnStored(string $error, ?string $partial): void
         expect($steps)->toHaveCount(2)
             ->and($steps[1]['content'])->toBe($partial)
             ->and($steps[1]['tool_calls'])->toBe([])
-            ->and(ConversationContent::reveal($assistant->content))->toBe($partial);
+            // Stock (laravel/ai ≥ 1.4.1) joins every step's text into the
+            // row's content; the kit's store keeps the interrupted step's
+            // partial — the text 0.17 stored (EncryptedConversationStore::contentFor).
+            ->and(ConversationContent::reveal($assistant->content))->toBe(
+                app(ConversationStore::class) instanceof EncryptedConversationStore ? $partial : "Saving it. \n\n{$partial}",
+            );
     }
 }
 
